@@ -4,10 +4,15 @@ import { mkdir, writeFile, unlink, rm } from 'node:fs/promises'
 import MVT from 'ol/format/MVT.js'
 import { createMvtPmtilesFixture } from './pmtiles-mvt-test-fixture.mjs'
 
+const pixelPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64')
+
 export async function verifyMapManagement({ browser, origin, api, test, bootstrap, evidence }) {
   const context = await browser.newContext({ viewport: { width: 375, height: 812 }, locale: 'zh-CN', reducedMotion: 'no-preference' })
   const page = await context.newPage(), errors = []
   page.on('pageerror', error => errors.push(String(error)))
+  page.on('console', message => {
+    if (message.type() === 'warning' && message.text().startsWith('Vector style')) console.warn(message.text())
+  })
   await page.addInitScript(() => {
     window.mapSurfaceAnimations = 0
     const animate = Element.prototype.animate
@@ -16,7 +21,7 @@ export async function verifyMapManagement({ browser, origin, api, test, bootstra
       return animate.call(this, frames, options)
     }
   })
-  await page.route('**/api/map/tiles/**', route => route.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7VQAAAAASUVORK5CYII=', 'base64') }))
+  await page.route('**/api/map/tiles/**', route => route.fulfill({ status: 200, contentType: 'image/png', body: pixelPng }))
   const go = route => page.goto(origin + '/#' + route, { waitUntil: 'networkidle' })
   const response = (endpoint, method = 'GET') => page.waitForResponse(r => new URL(r.url()).pathname === '/api' + endpoint && r.request().method() === method && r.status() < 400)
   async function editLayer(name) {
@@ -127,7 +132,7 @@ export async function verifyMapManagement({ browser, origin, api, test, bootstra
       await mkdir(path.join(styleDirectory, 'fonts', 'Test Font'), { recursive: true })
       await writeFile(path.join(styleDirectory, 'fonts', 'Test Font', '0-255.pbf'), Buffer.from([1, 2, 3]))
       await writeFile(path.join(styleDirectory, 'sprite.json'), '{}')
-      await writeFile(path.join(styleDirectory, 'sprite.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7VQAAAAASUVORK5CYII=', 'base64'))
+      await writeFile(path.join(styleDirectory, 'sprite.png'), pixelPng)
       await writeFile(fixturePath, archive)
       await writeFile(path.join(styleDirectory, 'style.json'), JSON.stringify({
         version: 8,
@@ -162,12 +167,19 @@ export async function verifyMapManagement({ browser, origin, api, test, bootstra
         const checked = await api('/map/settings/' + layer.id + '/check')
         assert.equal(checked.status, 'cached')
         assert(checked.message.includes('MVT/PBF 矢量'))
-        const fetched = page.waitForResponse(response =>
-          new URL(response.url()).pathname.endsWith('/api/map/tiles/' + layer.id + '/0/0/0') &&
-          response.status() === 200, { timeout: 20000 })
         await page.setViewportSize({ width: 1440, height: 900 })
-        await go('/points?view=map')
-        const tileResponse = await fetched
+        // The basic renderer also fetches the tile. Require MapLibre's sprite requests too.
+        const [tileResponse, spriteJson, spritePng] = await Promise.all([
+          page.waitForResponse(response =>
+            new URL(response.url()).pathname === '/api/map/tiles/' + layer.id + '/0/0/0' &&
+            response.status() === 200, { timeout: 20000 }),
+          page.waitForResponse(origin + renderedStyle.sprite + '.json', { timeout: 12000 }),
+          page.waitForResponse(origin + renderedStyle.sprite + '.png', { timeout: 12000 }),
+          go('/points?view=map'),
+        ])
+        assert.equal(spriteJson.status(), 200)
+        assert.equal(spritePng.status(), 200)
+        assert.deepEqual(await spritePng.body(), pixelPng)
         assert.equal(tileResponse.headers()['content-encoding'], 'gzip')
         assert.deepEqual(await tileResponse.body(), tile)
         await page.locator('.simple-map-canvas .maplibregl-canvas').waitFor({ timeout: 12000 })

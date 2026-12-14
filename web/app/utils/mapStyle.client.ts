@@ -14,17 +14,26 @@ export async function loadOfflineVectorStyle(url: string, signal: AbortSignal): 
   return style
 }
 
+function localMapUrl(url: string): string {
+  const resolved = new URL(url, window.location.href)
+  if (resolved.origin !== window.location.origin || !resolved.pathname.startsWith('/api/map/'))
+    throw new Error('Offline map styles must use local map resources')
+  return resolved.href
+}
+
 export function createStyledVectorLayer(style: StyleSpecification, forExport = false): MapLibreLayer {
+  // MapLibre appends .json/.png using new URL(sprite) before transformRequest runs.
+  // Resolve only sprite bases here so tile and glyph placeholders stay intact.
+  const { sprite } = style
+  if (typeof sprite === 'string') style = { ...style, sprite: localMapUrl(sprite) }
+  else if (Array.isArray(sprite)) {
+    style = { ...style, sprite: sprite.map(item => ({ ...item, url: localMapUrl(item.url) })) }
+  }
   return new MapLibreLayer({
     mapLibreOptions: {
       style, localIdeographFontFamily: false,
       ...(forExport ? { pixelRatio: 1, fadeDuration: 0, canvasContextAttributes: { preserveDrawingBuffer: true } } : {}),
-      transformRequest: url => {
-        const resolved = new URL(url, window.location.href)
-        if (resolved.origin !== window.location.origin || !resolved.pathname.startsWith('/api/map/'))
-          throw new Error('Offline map styles must use local map resources')
-        return { url: resolved.href }
-      },
+      transformRequest: url => ({ url: localMapUrl(url) }),
     },
   })
 }
