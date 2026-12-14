@@ -24,6 +24,13 @@ export async function verifyMapManagement({ browser, origin, api, test, bootstra
   await page.route('**/api/map/tiles/**', route => route.fulfill({ status: 200, contentType: 'image/png', body: pixelPng }))
   const go = route => page.goto(origin + '/#' + route, { waitUntil: 'networkidle' })
   const response = (endpoint, method = 'GET') => page.waitForResponse(r => new URL(r.url()).pathname === '/api' + endpoint && r.request().method() === method && r.status() < 400)
+  async function leaveMapForSettings() {
+    // Hash navigation can finish before Vue unmounts the previous map.
+    // Wait for the route change before replacing layers and reopening it.
+    await go('/settings?tab=maps')
+    await page.getByTestId('map-layer-row').first().waitFor()
+    await page.locator('.simple-map-canvas').waitFor({ state: 'detached' })
+  }
   async function editLayer(name) {
     await page.getByRole('button', { name: name + '操作', exact: true }).click()
     await page.getByRole('menuitem', { name: '编辑图层', exact: true }).click()
@@ -119,7 +126,7 @@ export async function verifyMapManagement({ browser, origin, api, test, bootstra
       await finer
       // The next case changes enabled map layers via the API. Unmount the map
       // so a fresh instance re-reads /api/map/layers for the PMTiles fixture.
-      await go('/settings?tab=maps')
+      await leaveMapForSettings()
     })
     await test('M05 real offline PMTiles MVT uses local style directory for geometry', async () => {
       const { archive, tile } = createMvtPmtilesFixture()
@@ -189,13 +196,15 @@ export async function verifyMapManagement({ browser, origin, api, test, bootstra
         }, null, { timeout: 12000 })
         // Reopen the same PMTiles without a style; a missing style may not
         // prevent a valid vector tile from rendering on the OpenLayers canvas.
-        await go('/settings?tab=maps')
+        await leaveMapForSettings()
         layer = await api('/map/settings/' + layer.id, { method: 'PUT', body: { ...layer, styleDirectory: '' } })
+        assert.equal(layer.hasStyle, false)
         const fallbackFetched = page.waitForResponse(response =>
           new URL(response.url()).pathname.endsWith('/api/map/tiles/' + layer.id + '/0/0/0') &&
           response.status() === 200, { timeout: 20000 })
         await go('/points?view=map&q=' + encodeURIComponent('pmtiles-no-records-fixture'))
         await fallbackFetched
+        assert.equal(await page.locator('.simple-map-canvas .maplibregl-canvas').count(), 0)
         await page.waitForFunction(() => [...document.querySelectorAll('.simple-map-canvas .ol-layer canvas')].some(canvas => {
           if (canvas.width < 50 || canvas.height < 50) return false
           const ctx = canvas.getContext('2d')
@@ -203,7 +212,7 @@ export async function verifyMapManagement({ browser, origin, api, test, bootstra
           const rgba = ctx.getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1).data
           return rgba[3] > 0 && rgba[2] > rgba[0]
         }), null, { timeout: 12000 })
-        await go('/settings?tab=maps')
+        await leaveMapForSettings()
       } finally {
         if (layer) await api('/map/settings/' + layer.id + '?confirm=true', { method: 'DELETE' })
         for (const existing of existingEnabled)
