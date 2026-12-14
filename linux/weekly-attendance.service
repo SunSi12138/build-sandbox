@@ -1,0 +1,15 @@
+[Unit]
+Description=Attendance PDF scheduler
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+User=USER_ID
+UMask=0077
+ExecStart=/usr/lib/kylin-attendance/weekly-attendance -auto
+TimeoutStartSec=25min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full

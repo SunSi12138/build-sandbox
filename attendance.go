@@ -1,0 +1,200 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+type source struct {
+	Rows  []punch
+	Staff map[string]string
+	Info  string
+}
+type entry struct {
+	Key, Date, Week, Name                           string
+	Work                                            bool
+	Times                                           []string
+	Slots                                           [4]string
+	Edit                                            edit
+	Missing, Late, Early, LateMin, EarlyMin, Unused int
+	Status                                          string
+	Other                                           []string
+}
+type stat struct {
+	Name                                                                               string
+	Days, Full, Absent, Missing, Late, Early, LateMin, EarlyMin, Unused, Count, Filled int
+}
+type report struct {
+	Raw    []punch `json:"-"`
+	Roster map[string]string
+	Lines  []entry
+	People []stat
+	Total  stat
+	Info   string
+}
+
+func (p *stat) add(r entry) {
+	if r.Work {
+		p.Days++
+		p.Filled += 4 - r.Missing
+		if r.Missing == 0 {
+			p.Full++
+		}
+		if len(r.Times) == 0 {
+			p.Absent++
+		}
+	}
+	p.Count += len(r.Times)
+	p.Missing += r.Missing
+	p.Late += r.Late
+	p.Early += r.Early
+	p.LateMin += r.LateMin
+	p.EarlyMin += r.EarlyMin
+	p.Unused += r.Unused
+}
+func (d *entry) assign(c config) error {
+	if d.Edit.Slots != nil && d.Work {
+		d.Slots = *d.Edit.Slots
+	} else {
+		for _, t := range d.Times {
+			m := t[:5]
+			if d.Work {
+				for i, r := range c.Rules {
+					if m >= r.Start && m <= r.End && (d.Slots[i] == "" || i%2 == 1) {
+						d.Slots[i] = t
+					}
+				}
+			}
+
+		}
+	}
+	used := map[string]bool{}
+	last := ""
+	issues := []string{}
+	for i, t := range d.Slots {
+		if t == "" {
+			if d.Work {
+				d.Missing++
+			}
+			continue
+		}
+		if !slices.Contains(d.Times, t) || used[t] || t <= last {
+			return fmt.Errorf("%s %s 的选卡无效，请按先后顺序选择当天不同的原始记录", d.Date, d.Name)
+		}
+
+		used[t] = true
+		last = t
+		if i < 4 {
+			diff := clock(t[:5]) - clock(c.Rules[i].Plan)
+			if i%2 == 0 && diff > 0 {
+				d.Late++
+				d.LateMin += diff
+			}
+			if i%2 == 1 && diff < 0 {
+				d.Early++
+				d.EarlyMin -= diff
+			}
+		}
+	}
+	if d.Missing > 0 {
+		issues = append(issues, fmt.Sprintf("缺%d卡", d.Missing))
+	}
+	if d.Late > 0 {
+		issues = append(issues, fmt.Sprintf("迟到%d分", d.LateMin))
+	}
+	if d.Early > 0 {
+		issues = append(issues, fmt.Sprintf("早退%d分", d.EarlyMin))
+	}
+	for _, t := range d.Times {
+		if used[t] {
+			delete(used, t)
+		} else {
+			d.Other = append(d.Other, t)
+		}
+	}
+	d.Unused = len(d.Other)
+	if len(issues) == 0 {
+		if d.Work {
+			issues = append(issues, "正常")
+		} else {
+			issues = append(issues, "休息")
+		}
+	}
+	d.Status = strings.Join(issues, " · ")
+	return nil
+}
+func calculate(s span, src source, st state) (report, error) {
+	c := st.Config
+	result := report{Info: src.Info, Lines: []entry{}, People: []stat{}}
+	if e := c.validate(); e != nil {
+		return result, e
+	}
+	result.Roster = src.Staff
+	by := map[string][]string{}
+	selected := map[string]bool{}
+	for _, uid := range c.Include {
+		selected[uid] = true
+	}
+	for _, p := range src.Rows {
+		if c.Include != nil && (!selected[p.UID] || src.Staff[p.UID] == "") {
+			continue
+		}
+		result.Raw = append(result.Raw, p)
+		k := date(p.At) + "|" + p.UID
+		by[k] = append(by[k], p.At.Format("15:04:05.000"))
+	}
+	list := []string{}
+	for uid := range src.Staff {
+		if c.Include == nil || selected[uid] {
+			list = append(list, uid)
+		}
+	}
+	slices.SortFunc(list, func(i, j string) int {
+		if src.Staff[i] == src.Staff[j] {
+			return strings.Compare(i, j)
+		}
+		return strings.Compare(src.Staff[i], src.Staff[j])
+	})
+	if c.Include != nil {
+		result.Info = fmt.Sprintf("仅导出所选 %d 人，原始明细同步筛选。", len(list))
+		if len(list) == 0 {
+			return result, errors.New("所选编号均已不在设备名单中，请更新导出人员")
+		}
+	} else {
+		result.Info += fmt.Sprintf(" 当前统计 %d 人。", len(list))
+	}
+	if (int(s.end.Sub(s.start)/(24*time.Hour))+1)*len(list) > 250000 {
+		return result, errors.New("汇总超过 25 万人日，请分段导出")
+	}
+	for _, uid := range list {
+		n := src.Staff[uid]
+		p := stat{Name: n}
+		for t := s.start; !t.After(s.end); t = plus(t, 1) {
+			day := date(t)
+			key := day + "|" + uid
+			r := entry{Key: key, Name: n, Date: day, Week: weekday(t), Times: by[key], Edit: st.Edits[key]}
+			r.Work = c.Days[(int(t.Weekday())+6)%7]
+			if slices.Contains(c.Rest, day) {
+				r.Work = false
+			}
+			if slices.Contains(c.Work, day) {
+				r.Work = true
+			}
+			if r.Edit.Day != "" {
+				r.Work = r.Edit.Day == "work"
+			}
+			if e := r.assign(c); e != nil {
+				return result, e
+			}
+			result.Lines = append(result.Lines, r)
+			p.add(r)
+			result.Total.add(r)
+		}
+		result.People = append(result.People, p)
+	}
+	slices.SortStableFunc(result.Lines, func(a, b entry) int { return strings.Compare(a.Date, b.Date) })
+	return result, nil
+}

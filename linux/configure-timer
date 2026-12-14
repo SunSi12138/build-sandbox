@@ -1,0 +1,28 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 022
+base=/usr/lib/kylin-attendance
+dir=/etc/systemd/system
+name=weekly-attendance
+uid=${PKEXEC_UID:-}
+[[ $EUID == 0 && $# == 0 && $uid =~ ^[1-9][0-9]{0,9}$ ]] || { echo '请从普通用户桌面授权安装。';exit 1; }
+getent passwd "$uid" >/dev/null || exit 1
+[[ -d /run/systemd/system && -x "$base/$name" ]] || { echo '系统定时服务不可用。';exit 1; }
+if [[ -f "$dir/$name.service" ]];then
+ grep -qxF "User=$uid" "$dir/$name.service" || { echo '其他账号已配置定时导出，未更改原任务。';exit 1; }
+ grep -qxF -e "ExecStart=$base/$name -auto" -e "ExecStart=/usr/local/bin/$name -auto" "$dir/$name.service" || { echo '已有同名服务，请由管理员检查。';exit 1; }
+elif [[ -e "$dir/$name.timer" ]];then
+ echo '存在同名定时器，请由管理员检查。';exit 1
+fi
+work=$(mktemp -d "$dir/.kylin-attendance.XXXXXXXX")
+trap 'rm -f "$work/$name.service" "$work/$name.timer"; rmdir "$work"' EXIT
+sed "s/^User=USER_ID$/User=$uid/" "$base/$name.service" >"$work/$name.service"
+install -m644 "$base/$name.timer" "$work/$name.timer"
+for ext in service timer;do mv -fT "$work/$name.$ext" "$dir/$name.$ext";done
+systemctl daemon-reload
+systemctl enable "$name.timer"
+systemctl restart "$name.timer"
+systemctl is-active --quiet "$name.timer"
+systemctl is-enabled --quiet "$name.timer"
+systemctl start --no-block "$name.service"

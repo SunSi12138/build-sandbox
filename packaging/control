@@ -1,0 +1,10 @@
+Package: kylin-attendance
+Version: 2.4.0
+Architecture: @ARCH@
+Section: office
+Priority: optional
+Maintainer: Attendance Desktop <attendance@localhost>
+Depends: python3 (>= 3.6), python3-pyqt5, systemd, policykit-1 | pkexec
+Recommends: fonts-noto-cjk | fonts-wqy-microhei, fonts-liberation2 | fonts-liberation
+Description: 考勤报表
+ 银河麒麟桌面考勤管理。支持 SMB 读取、人员选择、补打、独立统计与定时导出 PDF。

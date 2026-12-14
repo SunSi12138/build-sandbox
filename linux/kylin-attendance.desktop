@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=考勤报表
+GenericName=考勤管理
+Comment=考勤报表 2.4 · 打卡核对、补打与自动导出
+Exec=/usr/lib/kylin-attendance/window.py
+Icon=application-pdf
+Terminal=false
+Categories=Office;
+StartupNotify=false
