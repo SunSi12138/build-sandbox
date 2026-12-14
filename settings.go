@@ -17,16 +17,20 @@ type config struct {
 	Days    [7]bool // Mon first
 	Include []string
 
-	Rest, Work []string // exceptions
+	Rest, Work    []string // exceptions
+	RestThreshold int      // strictly more distinct staff makes a scheduled day off a workday
 }
 
 func defaults() config {
-	return config{Setup: initialPrefs(), Rules: [4]rule{{"09:00", "10:00", "11:00"}, {"12:00", "13:00", "14:00"}, {"14:30", "15:30", "16:30"}, {"17:30", "18:30", "19:30"}}, Days: [7]bool{true, true, true, true, true, false, false}}
+	return config{Setup: initialPrefs(), RestThreshold: 5, Rules: [4]rule{{"09:00", "10:00", "11:00"}, {"12:00", "13:00", "14:00"}, {"14:30", "15:30", "16:30"}, {"17:30", "18:30", "19:30"}}, Days: [7]bool{true, true, true, true, true, false, false}}
 }
 func clock(s string) int { t, _ := time.Parse("15:04", s); return 60*t.Hour() + t.Minute() }
 func (c config) validate() error {
 	if e := c.Setup.validate(); e != nil {
 		return e
+	}
+	if c.RestThreshold < 0 || c.RestThreshold > 250000 {
+		return errors.New("休息日打卡人数门槛应在 0 到 250000 之间")
 	}
 	last := ""
 	for i, r := range c.Rules {

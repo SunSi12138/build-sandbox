@@ -43,3 +43,54 @@ func TestIdentitiesAndNotes(t *testing.T) {
 		t.Fatal(e, v)
 	}
 }
+
+func TestRestThreshold(t *testing.T) {
+	sat := tm("2026-12-12")
+	s := span{sat, plus(sat, 1), "周报"}
+	src := source{Staff: map[string]string{}}
+	for _, id := range []string{"A", "B", "C", "D", "E", "F", "G"} {
+		src.Staff[id] = id
+		if id <= "E" {
+			src.Rows = append(src.Rows, punch{id, id, sat.Add(10 * time.Hour)})
+		}
+	}
+	src.Rows = append(src.Rows, punch{"A", "A", sat.Add(13 * time.Hour)}, punch{"X", "X", sat.Add(11 * time.Hour)})
+	st := state{Config: defaults(), Edits: map[string]edit{}}
+	check := func(days, absent, missing, unused int) report {
+		t.Helper()
+		v, err := calculate(s, src, st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total := v.Total
+		if total.Days != days || total.Absent != absent || total.Missing != missing || total.Unused != unused {
+			t.Fatalf("unexpected totals: %+v", total)
+		}
+		return v
+	}
+	v := check(0, 0, 0, 6) // five people, one repeat, one outside roster
+	if v.Lines[0].BlankRest || !v.Lines[5].BlankRest || !v.Lines[7].BlankRest || len(v.Raw) != 7 {
+		t.Fatal("unexpected rest-day rows")
+	}
+	src.Rows = append(src.Rows, punch{"F", "F", sat.Add(10 * time.Hour)})
+	v = check(7, 1, 21, 0)
+	if v.Lines[6].BlankRest || !v.Lines[7].BlankRest {
+		t.Fatal("only Saturday should be a workday")
+	}
+	st.Config.Rest = []string{date(sat)}
+	check(0, 0, 0, 7)
+	st.Config.Rest = nil
+	st.Config.Include = []string{"A", "B", "C", "D", "E", "G"}
+	check(0, 0, 0, 6)
+	st.Config.RestThreshold = 4
+	check(6, 1, 18, 0)
+	st.Config.RestThreshold = 10
+	st.Config.Work = []string{date(sat)}
+	check(6, 1, 18, 0)
+	st.Edits[date(sat)+"|G"] = edit{Day: "rest"}
+	st.Edits[date(s.end)+"|A"] = edit{Day: "work"}
+	v = check(6, 1, 18, 0)
+	if v.Lines[5].Work || !v.Lines[6].Work || v.Lines[6].BlankRest {
+		t.Fatal("personal override lost")
+	}
+}

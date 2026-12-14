@@ -15,7 +15,7 @@ type source struct {
 }
 type entry struct {
 	Key, Date, Week, Name                           string
-	Work                                            bool
+	Work, BlankRest                                 bool
 	Times                                           []string
 	Slots                                           [4]string
 	Edit                                            edit
@@ -119,6 +119,8 @@ func (d *entry) assign(c config) error {
 	if len(issues) == 0 {
 		if d.Work {
 			issues = append(issues, "正常")
+		} else if len(d.Times) > 0 {
+			issues = append(issues, "休息日打卡")
 		} else {
 			issues = append(issues, "休息")
 		}
@@ -134,6 +136,7 @@ func calculate(s span, src source, st state) (report, error) {
 	}
 	result.Roster = src.Staff
 	by := map[string][]string{}
+	turnout := map[string]int{}
 	selected := map[string]bool{}
 	for _, uid := range c.Include {
 		selected[uid] = true
@@ -143,7 +146,12 @@ func calculate(s span, src source, st state) (report, error) {
 			continue
 		}
 		result.Raw = append(result.Raw, p)
-		k := date(p.At) + "|" + p.UID
+		day := date(p.At)
+		k := day + "|" + p.UID
+		// Allow unlisted punches in raw exports, never in the headcount.
+		if _, listed := src.Staff[p.UID]; listed && len(by[k]) == 0 {
+			turnout[day]++
+		}
 		by[k] = append(by[k], p.At.Format("15:04:05.000"))
 	}
 	list := []string{}
@@ -169,6 +177,18 @@ func calculate(s span, src source, st state) (report, error) {
 	if (int(s.end.Sub(s.start)/(24*time.Hour))+1)*len(list) > 250000 {
 		return result, errors.New("汇总超过 25 万人日，请分段导出")
 	}
+	// Decide once per date, including staff without punches in a makeup workday.
+	workdays := map[string]bool{}
+	for t := s.start; !t.After(s.end); t = plus(t, 1) {
+		day := date(t)
+		workdays[day] = c.Days[(int(t.Weekday())+6)%7] || turnout[day] > c.RestThreshold
+	}
+	for _, day := range c.Rest {
+		workdays[day] = false
+	}
+	for _, day := range c.Work {
+		workdays[day] = true
+	}
 	for _, uid := range list {
 		n := src.Staff[uid]
 		p := stat{Name: n}
@@ -176,16 +196,12 @@ func calculate(s span, src source, st state) (report, error) {
 			day := date(t)
 			key := day + "|" + uid
 			r := entry{Key: key, Name: n, Date: day, Week: weekday(t), Times: by[key], Edit: st.Edits[key]}
-			r.Work = c.Days[(int(t.Weekday())+6)%7]
-			if slices.Contains(c.Rest, day) {
-				r.Work = false
-			}
-			if slices.Contains(c.Work, day) {
-				r.Work = true
-			}
+			r.Work = workdays[day]
 			if r.Edit.Day != "" {
 				r.Work = r.Edit.Day == "work"
 			}
+			// Keep blank rows available for personal overrides in the desktop.
+			r.BlankRest = !workdays[day] && !r.Work && len(r.Times) == 0
 			if e := r.assign(c); e != nil {
 				return result, e
 			}

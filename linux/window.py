@@ -5,7 +5,7 @@ from pathlib import Path
 from PyQt5.QtCore import Qt, QProcess, QDate, QTime, QUrl, QTimer, QTemporaryDir, QProcessEnvironment
 from PyQt5.QtGui import QColor, QDesktopServices, QIcon
 from PyQt5.QtWidgets import (QApplication, QDialog, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QFormLayout, QFileDialog, QStackedWidget, QListWidget, QListWidgetItem, QLabel, QLineEdit, QPushButton, QComboBox, QTimeEdit, QDateEdit, QCheckBox,
+    QFormLayout, QFileDialog, QStackedWidget, QListWidget, QListWidgetItem, QLabel, QLineEdit, QPushButton, QComboBox, QSpinBox, QTimeEdit, QDateEdit, QCheckBox,
     QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView, QTabWidget, QMessageBox,
     QPlainTextEdit, QDialogButtonBox)
 APPDIR=Path('/usr/lib/kylin-attendance')
@@ -88,7 +88,7 @@ def put(w,row,col,text,bg='',fg=''):
     w.setItem(row,col,cell)
 class Rules(QDialog):
     def __init__(self,parent,c):
-        super().__init__(parent);self.setWindowTitle('班次设置');self.resize(610,500)
+        super().__init__(parent);self.setWindowTitle('班次设置');self.resize(610,550)
         l=QVBoxLayout(self);l.setSpacing(12);l.addWidget(label('班次与出勤日','title'))
         l.addWidget(label('时段含首尾分钟，不能重叠。上班选最早一条，下班选最后一条。'))
         g=QGridLayout();l.addLayout(g);self.times=[];self.selected=c.get('Include')
@@ -101,6 +101,11 @@ class Rules(QDialog):
         self.days=[QCheckBox('周'+x) for x in '一二三四五六日']
         for w,v in zip(self.days,c['Days']):w.setChecked(v)
         box(l,*self.days)
+        self.threshold=QSpinBox()
+        self.threshold.setRange(0,250000)
+        self.threshold.setValue(c['RestThreshold'])
+        self.threshold.setToolTip('按导出名单统计，每人每天只算一次。手动指定的日期和个人安排优先。')
+        box(l,label('休息日打卡人数超过'),self.threshold,label('人，自动按工作日考勤'),None)
         form=QFormLayout();l.addLayout(form);self.fields={}
         for key,title in [('Rest','额外休息日'),('Work','调班出勤日')]:
             w=QPlainTextEdit();w.setMaximumHeight(62);w.setPlainText('\n'.join(c[key] or []))
@@ -109,7 +114,7 @@ class Rules(QDialog):
         l.addWidget(label('保存后应用到当前预览及之后的导出。已生成的 PDF 不变。'))
         finish(self,l)
     def value(self):
-        c={'Include':self.selected,'Days':[w.isChecked() for w in self.days],'Rules':[{k:w.time().toString('HH:mm') for k,w in a.items()} for a in self.times]}
+        c={'Include':self.selected,'RestThreshold':self.threshold.value(),'Days':[w.isChecked() for w in self.days],'Rules':[{k:w.time().toString('HH:mm') for k,w in a.items()} for a in self.times]}
         for key,w in self.fields.items():c[key]=[s.strip() for s in w.toPlainText().splitlines() if s.strip()]
         return c
 class Preferences(QDialog):
@@ -305,7 +310,7 @@ class Review(QDialog):
         return {'Day':day,'Slots':[w.currentData() for w in self.picks] if self.manual.isChecked() and day!='rest' else None,'Reason':self.reason.text()}
 class Window(QWidget):
     def __init__(self,cmd,args):
-        super().__init__();self.setObjectName('main');self.resize(min(1260,QApplication.primaryScreen().availableGeometry().width()-20),min(760,QApplication.primaryScreen().availableGeometry().height()-65));self.setWindowTitle('考勤报表 2.4')
+        super().__init__();self.setObjectName('main');self.resize(min(1260,QApplication.primaryScreen().availableGeometry().width()-20),min(760,QApplication.primaryScreen().availableGeometry().height()-65));self.setWindowTitle('考勤报表 2.5')
         self.systemState=timerStatus();self.pendingInstall=None
         self.setWindowIcon(QIcon.fromTheme('application-pdf'))
         self.data={};self.buffer=bytearray();self.items=[];self.index=0;self.busy=False
@@ -331,7 +336,8 @@ class Window(QWidget):
         b=box(l,*self.cards)
         for i in range(6):b.setStretch(i,1)
         self.query=QLineEdit();self.query.setPlaceholderText('查找姓名');self.query.setMaximumWidth(200)
-        self.filter=QComboBox();self.filter.addItems(['全部日期','仅缺卡','迟到或早退','有额外打卡','只看工作日'])
+        self.filter=QComboBox();self.filter.addItems(['报表行','仅缺卡','迟到或早退','有额外打卡','只看工作日','含休息日空行'])
+        self.filter.setToolTip('筛选只影响预览。选择「含休息日空行」可以单独安排某人出勤。')
         self.range=label('选择日期后自动预览')
         self.review=button('核对选中行',self.edit)
         box(l,self.query,self.filter,self.range,None,self.review)
@@ -556,7 +562,12 @@ class Window(QWidget):
             w.setText(k+'    '+str(v))
         stat=self.tabs.currentIndex()==1;self.filter.setEnabled(not stat)
         key=self.query.text().strip().lower();f=self.filter.currentIndex()
-        self.items=[a for a in r['People' if stat else 'Lines'] if key in a['Name'].lower() and (stat or [True,a['Missing'],a['Late']+a['Early'],a['Unused'],a['Work']][f])]
+        def matches(a):
+            if key not in a['Name'].lower():return False
+            if stat or f==5:return True
+            if a['BlankRest'] and not a['Edit']['Reason'].strip():return False
+            return [True,a['Missing'],a['Late']+a['Early'],a['Unused'],a['Work']][f]
+        self.items=[a for a in r['People' if stat else 'Lines'] if matches(a)]
         pages=max(1,(len(self.items)+99)//100);self.index=max(0,min(self.index,pages-1))
         self.page.setText('%d / %d'%(self.index+1,pages));self.prev.setEnabled(self.index>0);self.next.setEnabled(self.index+1<pages)
         rows=self.items[self.index*100:(self.index+1)*100]
@@ -580,7 +591,9 @@ class Window(QWidget):
                 w.setCellWidget(i,9,note)
         if rows:w.selectRow(0)
         w.setUpdatesEnabled(True);self.check()
-        self.note.setText(r['Info']+'   单击黄色备注格直接填写，自动保存。')
+        if not stat and not self.items and f==0 and not key:
+            self.note.setText('所选日期无应勤人员、打卡或备注。')
+        else:self.note.setText(r['Info']+'   单击黄色备注格直接填写，自动保存。')
 if __name__=='__main__':
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
     app=QApplication(sys.argv);app.setStyleSheet(CSS)

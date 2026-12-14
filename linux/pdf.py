@@ -138,6 +138,7 @@ else:
         line(left,56,right,56,ink,1)
     grouped=collections.OrderedDict()
     for d in sorted(lines,key=lambda a:a['Date']):
+        if d['BlankRest'] and not d['Edit']['Reason'].strip():continue
         slots=[(t[:8] if t else '缺卡') if d['Work'] else '—' for t in d['Slots']]
         status=d['Status'].replace(' · ','、')
         if len(status)>9:status=status.replace('、','\n')
@@ -149,7 +150,9 @@ else:
             values=[d['Name']]+(slots+[status] if offset==0 else ['']*4+['续'])+[show(extras),show(notes),'']
             height=max(19,11*max(len(v.split('\n')) for v in values)+3)
             grouped.setdefault((d['Date'],d['Week']),[]).append((height,values))
-    if not grouped:header()
+    if not grouped:
+        header()
+        grid(left,88,right-left,30,'所选日期无应勤人员、打卡或备注')
     y=999
     for (iso,week),entries in grouped.items():
         label=iso if payload['Start'][:4]!=payload['End'][:4] else iso[5:].replace('-','月')+'日'
@@ -197,6 +200,7 @@ import re,unicodedata
 from PyQt5.QtGui import QRawFont
 chars=set(chr(i) for i in range(0x2e80,0x2fe0))
 original=set(ch for ch in json.dumps(payload,ensure_ascii=False) if 0x3400<=ord(ch)<=0x9fff)
+original.update('日期姓名本人签字所选日期无应勤人员打卡或备注')
 mapping={}
 for role in faces:
     native=QRawFont.fromFont(font(9,role))
