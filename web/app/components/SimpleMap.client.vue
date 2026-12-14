@@ -280,6 +280,23 @@ watch(() => props.shape, renderShape, { deep: true })
 watch(() => props.mode, interactions)
 watch(() => props.selected, () => recordsLayer.changed(), { deep: true })
 const recordsLayer = new VectorLayer({ source: recordsSource, style: feature => style(feature as Feature<Geometry>), declutter: false })
+function clearBaseLayers() {
+  layerRequest?.abort()
+  depthPrefetchers.splice(0).forEach(item => item.dispose())
+  for (const layer of baseLayers.splice(0)) {
+    try {
+      map?.removeLayer(layer)
+      if (layer instanceof TileLayer && layer.getPreload() > 0) {
+        // OpenLayers queues raster preload with setTimeout(0). Detach the source
+        // so pending callbacks return early, then dispose after those callbacks.
+        layer.setSource(null)
+        setTimeout(() => layer.dispose(), 0)
+      } else layer.dispose()
+    } catch { /* A failed renderer must not block teardown. */ }
+  }
+  baseCleanups.splice(0).forEach(release => release())
+}
+
 onMounted(() => {
   const lastView = initialMapView()
   const view = new View({ center: fromLonLat(gcj02ToWgs84(lastView.coordinate)), zoom: lastView.zoom, minZoom: 3, maxZoom: 21 })
@@ -313,14 +330,6 @@ onMounted(() => {
     try { localStorage.setItem(mapViewKey, JSON.stringify({ longitude, latitude, zoom: map!.getView().getZoom() ?? 16 })) } catch { /* Optional map preference. */ }
     scheduleDepthPrefetch()
   })
-  function clearBaseLayers() {
-    layerRequest?.abort()
-    depthPrefetchers.splice(0).forEach(item => item.dispose())
-    for (const layer of baseLayers.splice(0)) {
-      try { map?.removeLayer(layer); layer.dispose() } catch { /* A failed renderer must not block teardown. */ }
-    }
-    baseCleanups.splice(0).forEach(release => release())
-  }
   const zoom = () => map?.getView().getZoom() ?? 0
   const pixelRatio = () => map?.getPixelRatio() ?? 1
   const defaultVectorStyle = new Style({
@@ -510,11 +519,7 @@ onBeforeUnmount(() => {
   host.value?.removeEventListener('pointerup', vertexPointerUp, true)
   if (map) for (const anchor of vertexAnchors) map.removeOverlay(anchor)
   vertexAnchors.length = 0
-  layerRequest?.abort(); depthPrefetchers.splice(0).forEach(item => item.dispose())
-  for (const layer of baseLayers.splice(0)) {
-    try { map?.removeLayer(layer); layer.dispose() } catch { /* best effort renderer cleanup */ }
-  }
-  baseCleanups.splice(0).forEach(release => release())
+  clearBaseLayers()
   observer?.disconnect(); map?.setTarget(undefined); map?.dispose(); map = undefined
 })
 </script>
