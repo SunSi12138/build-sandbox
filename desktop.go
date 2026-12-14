@@ -14,6 +14,7 @@ import (
 
 // Private stdin/stdout channel to the local Qt process, no network listener.
 type request struct {
+	Only                    []string
 	Warm, Refresh           bool
 	Action, Start, End, Key string
 	Config                  config
@@ -211,12 +212,22 @@ func (d *desktop) handle(q request) (reply, error) {
 			if e := os.MkdirAll(o.out, 0700); e != nil {
 				return out, e
 			}
+			printReport := rep
 			name := s.name()
+			if q.Only != nil {
+				filtered, err := rep.forNames(q.Only)
+				if err != nil {
+					return out, err
+				}
+				printReport = filtered
+				// A partial report must never advance full-roster catch-up history.
+				name = strings.TrimSuffix(name, ".pdf") + fmt.Sprintf("_筛选%d人.pdf", len(printReport.People))
+			}
 			target := filepath.Join(o.out, name)
 			if _, e = os.Lstat(target); e == nil {
 				target = filepath.Join(o.out, strings.TrimSuffix(name, ".pdf")+"_复核_"+time.Now().In(zone).Format("20060102_150405.000")+".pdf")
 			}
-			e = publish(target, false, func(f *os.File) error { return export(f, s, rep, st.Config) })
+			e = publish(target, false, func(f *os.File) error { return export(f, s, printReport, st.Config) })
 			if e != nil {
 				return out, e
 			}

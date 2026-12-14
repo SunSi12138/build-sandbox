@@ -94,3 +94,30 @@ func TestRestThreshold(t *testing.T) {
 		t.Fatal("personal override lost")
 	}
 }
+
+func TestOnlySelectedNames(t *testing.T) {
+	sat := tm("2026-12-12")
+	src := source{Staff: map[string]string{"1": "同名", "2": "同名", "3": "另一人"}}
+	src.Rows = []punch{{"1", "同名", sat.Add(10 * time.Hour)}, {"2", "同名", sat.Add(11 * time.Hour)}}
+	st := state{Config: defaults()}
+	st.Config.RestThreshold = 1
+	v, err := calculate(span{sat, sat, "补打"}, src, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := v.forNames([]string{"2", "3"})
+	if err != nil || len(sub.Lines) != 2 || len(sub.People) != 2 || len(sub.Raw) != 1 || sub.Raw[0].UID != "2" {
+		t.Fatal(sub, err)
+	}
+	if sub.Total.Days != 2 || sub.Total.Absent != 1 || sub.Total.Missing != 7 || sub.Total.Late != 1 || sub.Roster["1"] != "" {
+		t.Fatal("selection changed the schedule or included another employee", sub)
+	}
+	if v.Total.Days != 3 || len(v.Raw) != 2 || len(v.Lines) != 3 {
+		t.Fatal("changed full report")
+	}
+	for _, invalid := range [][]string{{}, {"3", "unknown"}} {
+		if _, err := v.forNames(invalid); err == nil {
+			t.Fatal("invalid selection accepted")
+		}
+	}
+}

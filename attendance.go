@@ -24,7 +24,7 @@ type entry struct {
 	Other                                           []string
 }
 type stat struct {
-	Name                                                                               string
+	UID, Name                                                                          string
 	Days, Full, Absent, Missing, Late, Early, LateMin, EarlyMin, Unused, Count, Filled int
 }
 type report struct {
@@ -191,7 +191,7 @@ func calculate(s span, src source, st state) (report, error) {
 	}
 	for _, uid := range list {
 		n := src.Staff[uid]
-		p := stat{Name: n}
+		p := stat{UID: uid, Name: n}
 		for t := s.start; !t.After(s.end); t = plus(t, 1) {
 			day := date(t)
 			key := day + "|" + uid
@@ -213,4 +213,35 @@ func calculate(s span, src source, st state) (report, error) {
 	}
 	slices.SortStableFunc(result.Lines, func(a, b entry) int { return strings.Compare(a.Date, b.Date) })
 	return result, nil
+}
+
+// Filter after scheduling so a one-person printout retains the group's workdays.
+func (r report) forNames(ids []string) (report, error) {
+	keep := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		keep[id] = true
+	}
+	out := report{Roster: make(map[string]string, len(keep))}
+	for _, p := range r.People {
+		if keep[p.UID] {
+			out.People = append(out.People, p)
+			out.Roster[p.UID] = p.Name
+		}
+	}
+	if len(out.People) == 0 || len(out.People) != len(keep) {
+		return report{}, errors.New("请在姓名表头重新选择要导出的人员")
+	}
+	for _, row := range r.Lines {
+		_, id, ok := strings.Cut(row.Key, "|")
+		if ok && keep[id] {
+			out.Lines = append(out.Lines, row)
+			out.Total.add(row)
+		}
+	}
+	for _, p := range r.Raw {
+		if keep[p.UID] {
+			out.Raw = append(out.Raw, p)
+		}
+	}
+	return out, nil
 }

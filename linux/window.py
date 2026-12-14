@@ -286,6 +286,74 @@ class Roster(QDialog):
     def accept(self):
         if not self.selected():QMessageBox.warning(self,'导出人员','请至少选择一人。');return
         super().accept()
+class NameFilter(QDialog):
+    """Temporary selection for both tables and all three manual exports."""
+    def __init__(self,parent,people,selected):
+        super().__init__(parent,Qt.Popup)
+        self.setObjectName('nameFilter')
+        self.resize(335,390)
+        layout=QVBoxLayout(self)
+        self.search=QLineEdit()
+        self.search.setPlaceholderText('搜索姓名或设备编号')
+        self.search.setClearButtonEnabled(True)
+        layout.addWidget(self.search)
+        self.matches=label('')
+        box(layout,self.matches,None,button('全选结果',self.selectMatches),button('清空',self.clear))
+        self.list=QListWidget()
+        self.list.setSelectionMode(QAbstractItemView.NoSelection)
+        layout.addWidget(self.list)
+        self.rows=[]
+        for person in people:
+            uid=person['UID']
+            text=person['Name']+'  ·  '+uid
+            check=QCheckBox(text)
+            check.setToolTip(text)
+            check.setChecked(selected is not None and uid in selected)
+            item=QListWidgetItem(self.list)
+            item.setSizeHint(check.sizeHint().expandedTo(self.search.sizeHint()))
+            self.list.setItemWidget(item,check)
+            self.rows.append((uid,item,check,text.casefold()))
+            check.toggled.connect(self.updateCount)
+        layout.addWidget(label('仅影响当前预览和手动导出，可跨搜索多选。'))
+        self.apply=button('应用',self.accept,True)
+        box(layout,button('取消筛选',self.resetNames),None,button('取消',self.reject),self.apply)
+        for b in self.findChildren(QPushButton):b.setAutoDefault(False)
+        self.search.textChanged.connect(self.find)
+        self.search.returnPressed.connect(self.accept)
+        self.find('')
+        self.search.setFocus()
+
+    def find(self,text):
+        key=text.strip().casefold()
+        for uid,item,check,name in self.rows:item.setHidden(key not in name)
+        self.updateCount()
+
+    def mark(self,select):
+        for uid,item,check,name in self.rows:
+            if select and item.isHidden():continue
+            check.blockSignals(True)
+            check.setChecked(select)
+            check.blockSignals(False)
+        self.updateCount()
+
+    def selectMatches(self):self.mark(True)
+    def clear(self):self.mark(False)
+
+    def updateCount(self,*_):
+        shown={uid for uid,item,check,name in self.rows if not item.isHidden()}
+        checked={uid for uid,item,check,name in self.rows if check.isChecked()}
+        self.matches.setText('另选 %d 人'%len(checked-shown) if checked-shown else '匹配 %d 人'%len(shown))
+        self.selection=checked or (shown if self.search.text().strip() else set())
+        self.apply.setText('应用已选 %d 人'%len(checked) if checked else ('应用匹配 %d 人'%len(self.selection) if self.selection else '应用'))
+        self.apply.setEnabled(bool(self.selection))
+
+    def resetNames(self):
+        self.selection=None
+        super().accept()
+
+    def accept(self):
+        if self.selection:super().accept()
+
 class Review(QDialog):
     def __init__(self,parent,r):
         super().__init__(parent);self.setWindowTitle('核对打卡');self.resize(570,490)
@@ -310,7 +378,7 @@ class Review(QDialog):
         return {'Day':day,'Slots':[w.currentData() for w in self.picks] if self.manual.isChecked() and day!='rest' else None,'Reason':self.reason.text()}
 class Window(QWidget):
     def __init__(self,cmd,args):
-        super().__init__();self.setObjectName('main');self.resize(min(1260,QApplication.primaryScreen().availableGeometry().width()-20),min(760,QApplication.primaryScreen().availableGeometry().height()-65));self.setWindowTitle('考勤报表 2.5')
+        super().__init__();self.setObjectName('main');self.resize(min(1260,QApplication.primaryScreen().availableGeometry().width()-20),min(760,QApplication.primaryScreen().availableGeometry().height()-65));self.setWindowTitle('考勤报表 2.6')
         self.systemState=timerStatus();self.pendingInstall=None
         self.setWindowIcon(QIcon.fromTheme('application-pdf'))
         self.data={};self.buffer=bytearray();self.items=[];self.index=0;self.busy=False
@@ -335,22 +403,25 @@ class Window(QWidget):
         self.cards=[label(s+'    —','metric') for s in ('应打卡','已打卡','缺卡','迟到','早退','额外打卡')]
         b=box(l,*self.cards)
         for i in range(6):b.setStretch(i,1)
-        self.query=QLineEdit();self.query.setPlaceholderText('查找姓名');self.query.setMaximumWidth(200)
+        self.nameIDs=None
         self.filter=QComboBox();self.filter.addItems(['报表行','仅缺卡','迟到或早退','有额外打卡','只看工作日','含休息日空行'])
         self.filter.setToolTip('筛选只影响预览。选择「含休息日空行」可以单独安排某人出勤。')
         self.range=label('选择日期后自动预览')
         self.review=button('核对选中行',self.edit)
-        box(l,self.query,self.filter,self.range,None,self.review)
+        box(l,self.filter,self.range,None,self.review)
         self.tabs=QTabWidget();l.addWidget(self.tabs,1)
         self.grid=table(['姓名','日期','星期']+TITLES+['打卡情况','额外打卡','备注'])
         self.stats=table(['姓名','应勤天','四卡齐全','全天无卡','应打卡','已打卡','缺卡','迟到次数','迟到分钟','早退次数','早退分钟','额外打卡','原始卡数'])
         for w,ws in [(self.grid,[105,109,61,86,86,86,86,150,157,220]),(self.stats,[118]+[87]*12)]:
             for i,size in enumerate(ws):w.setColumnWidth(i,size)
+            w.horizontalHeader().setSectionsClickable(True)
+            w.horizontalHeader().sectionClicked.connect(lambda col,table=w:self.pickNames(table) if col==0 else None)
+            w.horizontalHeaderItem(0).setToolTip('按姓名或编号搜索，可多选。手动导出只包含筛选人员。')
         self.tabs.addTab(self.grid,'考勤登记');self.tabs.addTab(self.stats,'人员统计')
         self.note=label('双击一行即可核对打卡并填写备注。');self.note.setWordWrap(True);self.note.setMinimumWidth(480);self.page=label('');self.prev=button('上一页',lambda:self.move(-1));self.next=button('下一页',lambda:self.move(1))
         box(l,self.note,None,self.prev,self.page,self.next)
         self.grid.cellDoubleClicked.connect(lambda i,j:self.edit() if j!=9 else None)
-        self.query.textChanged.connect(self.reset);self.filter.currentIndexChanged.connect(self.reset)
+        self.filter.currentIndexChanged.connect(self.reset)
         self.tabs.currentChanged.connect(self.reset)
         for w in (self.start,self.end):w.dateChanged.connect(self.onDate)
         self.proc=QProcess(self);self.proc.readyReadStandardOutput.connect(self.receive)
@@ -459,6 +530,8 @@ class Window(QWidget):
             self.flushNotes();return
         self.action=action;self.busy=True;self.setEnabled(False)
         if action=='settings':fields['Warm']=True
+        if action in ('export','stats','raw') and self.nameIDs is not None:
+            fields['Only']=sorted(self.nameIDs)
         if fields.get('Refresh'):self.note.setText('正在从数据库同步最新记录…')
         elif action in ('preview','roster'):self.note.setText('正在读取数据，首次同步可能需要一些时间…')
         else:self.note.setText('处理中…')
@@ -492,6 +565,9 @@ class Window(QWidget):
             self.note.setText('操作未完成。原有预览仍为上次读取的数据。' if self.data.get('Report') else '操作未完成，请检查后重试。');QMessageBox.warning(self,'未完成',reply['Error'])
             if not self.data:self.close()
             return
+        if self.action=='settings' and not reply.get('Report'):self.nameIDs=None
+        if self.nameIDs is not None and reply.get('Report'):
+            self.nameIDs.intersection_update(p['UID'] for p in reply['Report']['People'])
         self.data=reply;self.syncStatus(reply)
         self.showSchedule()
         if self.action=='init':
@@ -538,6 +614,24 @@ class Window(QWidget):
     def settings(self):
         dlg=Rules(self,self.data['Config'])
         if dlg.exec_():self.ask('config',Config=dlg.value())
+    def pickNames(self,table):
+        report=self.data.get('Report')
+        if not report or self.busy:return
+        popup=NameFilter(self,report['People'],self.nameIDs)
+        header=table.horizontalHeader()
+        pos=header.mapToGlobal(header.rect().bottomLeft())
+        pos.setX(pos.x()+header.sectionViewportPosition(0))
+        area=QApplication.desktop().availableGeometry(header)
+        popup.adjustSize()
+        popup.resize(max(340,popup.width()),min(405,area.height()))
+        pos.setX(max(area.left(),min(pos.x(),area.right()-popup.width())))
+        pos.setY(max(area.top(),min(pos.y(),area.bottom()-popup.height())))
+        popup.move(pos)
+        if popup.exec_():
+            self.nameIDs=popup.selection
+            self.reset()
+        popup.deleteLater()
+
     def edit(self):
         i=self.grid.currentRow()
         if i<0 or self.tabs.currentIndex()!=0 or not self.review.isEnabled():return
@@ -546,24 +640,39 @@ class Window(QWidget):
     def check(self,*_):
         enabled=bool(self.data.get('Report')) and self.start.text()==self.data['Start'] and self.end.text()==self.data['End']
         self.grid.setEnabled(enabled)
+        self.stats.setEnabled(enabled)
+        enabled=enabled and (self.nameIDs is None or bool(self.nameIDs))
         self.write.setEnabled(enabled);self.summary.setEnabled(enabled);self.raw.setEnabled(enabled);self.review.setEnabled(enabled and not self.tabs.currentIndex() and bool(self.items))
         if self.data.get('Report'):
-            self.range.setText('预览   '+self.data['Start']+' 至 '+self.data['End']+('' if enabled else '   ·   日期已改，等待刷新'))
+            if self.nameIDs is not None and not self.nameIDs:
+                self.range.setText('筛选人员已不在名单中，请点击姓名表头重新选择。')
+            else:
+                self.range.setText('预览   '+self.data['Start']+' 至 '+self.data['End']+('' if enabled else '   ·   日期已改，等待刷新')+
+                                   ('   ·   手动导出 %d 人'%len(self.nameIDs) if self.nameIDs else ''))
     def move(self,n):self.index+=n;self.render()
     def reset(self,*_):self.index=0;self.render()
     def render(self):
         r=self.data.get('Report');self.check()
+        for table in (self.grid,self.stats):
+            head=table.horizontalHeaderItem(0)
+            head.setText('姓名  ▾' if self.nameIDs is None else '姓名 (%d) ▾'%len(self.nameIDs))
+            head.setForeground(QColor('#096d64' if self.nameIDs is not None else '#1b3546'))
         if not r:
             self.grid.setRowCount(0);self.stats.setRowCount(0);self.items=[];self.range.setText('选择日期后自动预览')
             for card in self.cards:card.setText(card.text().split()[0]+'    —')
             self.prev.setEnabled(False);self.next.setEnabled(False);n=self.data.get('Config',{}).get('Include');self.note.setText(('已选 %d 人。'%len(n) if n else '默认全部人员。')+'点击「导出人员」调整名单，同步完成后自动显示报表。');return
         t=r['Total']
+        if self.nameIDs is not None:
+            people=[a for a in r['People'] if a['UID'] in self.nameIDs]
+            t={k:sum(a[k] for a in people) for k in ('Days','Filled','Missing','Late','Early','Unused')}
         for w,k,v in zip(self.cards,['应打卡','已打卡','缺卡','迟到','早退','额外打卡'],[t['Days']*4,t['Filled'],t['Missing'],t['Late'],t['Early'],t['Unused']]):
             w.setText(k+'    '+str(v))
         stat=self.tabs.currentIndex()==1;self.filter.setEnabled(not stat)
-        key=self.query.text().strip().lower();f=self.filter.currentIndex()
+        f=self.filter.currentIndex()
         def matches(a):
-            if key not in a['Name'].lower():return False
+            if self.nameIDs is not None:
+                uid=a['UID'] if stat else a['Key'].partition('|')[2]
+                if uid not in self.nameIDs:return False
             if stat or f==5:return True
             if a['BlankRest'] and not a['Edit']['Reason'].strip():return False
             return [True,a['Missing'],a['Late']+a['Early'],a['Unused'],a['Work']][f]
@@ -591,8 +700,9 @@ class Window(QWidget):
                 w.setCellWidget(i,9,note)
         if rows:w.selectRow(0)
         w.setUpdatesEnabled(True);self.check()
-        if not stat and not self.items and f==0 and not key:
+        if not stat and not self.items and f==0 and (self.nameIDs is None or bool(self.nameIDs)):
             self.note.setText('所选日期无应勤人员、打卡或备注。')
+        elif self.nameIDs is not None:self.note.setText('点击姓名表头调整筛选。考勤表、统计和明细只导出选中人员。')
         else:self.note.setText(r['Info']+'   单击黄色备注格直接填写，自动保存。')
 if __name__=='__main__':
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)

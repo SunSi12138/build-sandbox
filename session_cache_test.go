@@ -116,3 +116,29 @@ func TestRemarkOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestFilteredPDFDoesNotAdvanceHistory(t *testing.T) {
+	dir := t.TempDir()
+	day := tm("2025-12-29")
+	d := desktop{
+		opts:   options{profile: dir, out: dir, local: filepath.Join(dir, "app.db")},
+		period: span{day, plus(day, 6), "周报"},
+		data: &source{
+			Staff: map[string]string{"1": "测试甲", "2": "测试乙"},
+			Rows:  []punch{{"1", "测试甲", day.Add(10 * time.Hour)}, {"2", "测试乙", day.Add(13 * time.Hour)}},
+		},
+	}
+	for _, action := range []string{"export", "stats", "raw"} {
+		reply, err := d.handle(request{Action: action, Only: []string{"2"}})
+		if err != nil || !validPDF(reply.Path) || pattern.MatchString(filepath.Base(reply.Path)) {
+			t.Fatal(action, reply.Path, err)
+		}
+		if len(reply.Report.People) != 2 || reply.Config.Include != nil {
+			t.Fatal("manual export changed the roster or preview")
+		}
+	}
+	last, _, err := history(dir, plus(day, 8))
+	if err != nil || !last.IsZero() {
+		t.Fatal("partial print counted as a full report", last, err)
+	}
+}
