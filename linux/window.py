@@ -27,6 +27,25 @@ def timerStatus():
     except FileNotFoundError:return '定时任务未安装'
     except (OSError,ValueError,subprocess.TimeoutExpired):return '系统任务状态未知'
 
+def rtcInstalled():
+    try:
+        unit=(UNITS/(UNIT+'.service')).read_text()
+        return (UNIT+'-rtc@%d.service'%os.getuid()) in unit
+    except OSError:return False
+
+def rtcStatus():
+    try:
+        state=json.loads(Path('/var/lib/kylin-attendance/rtc.json').read_text(encoding='utf8'))
+        if state.get('error'):return state['error']
+        if not state.get('alarm'):return '未设置考勤闹钟'
+        clock=Path('/sys/class/rtc')/state['device']
+        value=int((clock/'wakealarm').read_text().strip() or '0')
+        if value!=state['alarm'] or value<=int((clock/'since_epoch').read_text()):
+            return '未检测到原闹钟，等待下次同步'
+        return '%s  ·  已设 %s（北京时间）'%(state['device'],state['when'])
+    except FileNotFoundError:return '尚未检测到考勤闹钟'
+    except (OSError,ValueError,KeyError):return '无法核对 RTC 闹钟，请检查权限与设备'
+
 def desktopShortcut():
     # Create a launcher once, in the desktop of the person who opens the app.
     from PyQt5.QtCore import QStandardPaths
@@ -156,6 +175,8 @@ class Preferences(QDialog):
         info.setWordWrap(True);f.addRow(info)
         f.addRow(label('变更目录后原报表保留在原位置，补打进度从新目录读取。'))
         f=page('定时导出');j=prefs['Job']
+        f.setVerticalSpacing(8)
+        f.setContentsMargins(18,12,18,8)
         self.enabled=QCheckBox('启用定时导出');self.enabled.setChecked(j['Enabled']);f.addRow(self.enabled)
         self.cycle=QComboBox();self.cycle.addItems(['每天，导出昨天','每周，导出上一自然周','每月，导出上一自然月'])
         self.cycle.setCurrentIndex(['day','week','month'].index(j['Cycle']))
@@ -167,6 +188,18 @@ class Preferences(QDialog):
         f.addRow('执行周期',self.cycle)
         self.daybox=QStackedWidget();self.daybox.addWidget(label('每天执行'));self.daybox.addWidget(self.weekday);self.daybox.addWidget(self.monthday)
         f.addRow('执行日期',self.daybox);f.addRow('时间（北京时间）',self.when);f.addRow('导出内容',self.reports)
+        self.wake=QCheckBox('RTC 自动开机')
+        self.wake.setChecked(prefs.get('Wake',False))
+        self.lead=QSpinBox()
+        self.lead.setRange(1,60)
+        self.lead.setValue(prefs.get('WakeMinutes') or 5)
+        self.lead.setSuffix(' 分钟')
+        row=QWidget();line=QHBoxLayout(row);line.setContentsMargins(0,0,0,0)
+        for item in (self.wake,label('提前'),self.lead):line.addWidget(item)
+        f.addRow('主板闹钟',row)
+        self.rtcState=label('');self.rtcState.setWordWrap(True)
+        f.addRow('闹钟回读',self.rtcState)
+        self.wake.toggled.connect(self.schedule)
         self.jobinfo=label('');self.jobinfo.setWordWrap(True);f.addRow(self.jobinfo)
         self.cycle.currentIndexChanged.connect(self.schedule);self.enabled.toggled.connect(self.schedule);self.schedule()
         self.timerState=label(timerStatus(),'metric')
@@ -174,11 +207,20 @@ class Preferences(QDialog):
         self.installBtn.setEnabled(self.enabled.isChecked() and self.timerState.text()!='任务属于其他用户')
         self.enabled.toggled.connect(lambda v:self.installBtn.setEnabled(v and self.timerState.text()!='任务属于其他用户'))
         self.installing=False
-        self.tip=label('首次安装将保存设置并请求系统授权。之后调整时间或暂停导出，点「保存」即可。')
+        self.tip=label('首次使用请安装或更新任务。修改后约一分钟同步，请核对闹钟时间后再关机。')
         self.tip.setWordWrap(True)
         f.addRow(self.installBtn,self.timerState);f.addRow(self.tip)
-        f.addRow(label('关机唤醒需要主板支持并另行设置。'))
+        self.rtcPoll=QTimer(self)
+        self.rtcPoll.setInterval(3000)
+        self.rtcPoll.timeout.connect(self.refreshRtc)
+        self.refreshRtc()
+        self.rtcPoll.start()
+        self.finished.connect(lambda *_:self.rtcPoll.stop())
         finish(self,root)
+    def refreshRtc(self):
+        if self.wake.isChecked() and self.enabled.isChecked() and (self.timerState.text()!=RUNNING or not rtcInstalled()):
+            self.rtcState.setText('请点击下方「安装或更新定时任务」')
+        else:self.rtcState.setText(rtcStatus())
     def installTimer(self):
         if self.owner.busy or self.installing:return
         err=self.valid()
@@ -203,9 +245,10 @@ class Preferences(QDialog):
         self.setEnabled(True);self.installing=False
         state=timerStatus()
         self.timerState.setText(state)
+        self.refreshRtc()
         self.owner.systemState=state;self.owner.showSchedule()
         if code==0 and status==QProcess.NormalExit and state==RUNNING:
-            self.tip.setText('安装成功。下次计划  '+self.owner.data['Next']+'，关闭窗口后仍会按计划导出。')
+            self.tip.setText('定时导出已安装。下次导出  '+self.owner.data['Next']+'。关机前请核对上方闹钟回读。')
             self.owner.note.setText('定时任务已安装，设置已保存。')
             return
         if code in (126,127):
@@ -221,7 +264,10 @@ class Preferences(QDialog):
     def schedule(self,*args):
         self.daybox.setCurrentIndex(self.cycle.currentIndex())
         for w in (self.cycle,self.daybox,self.when,self.reports):w.setEnabled(self.enabled.isChecked())
-        self.jobinfo.setText('当月没有指定日期时，安排在当月最后一天。' if self.cycle.currentIndex()==2 else '关机错过的任务会在下次开机后补导。')
+        self.wake.setEnabled(self.enabled.isChecked())
+        self.lead.setEnabled(self.wake.isChecked() and self.enabled.isChecked())
+        if hasattr(self,'timerState'):self.refreshRtc()
+        self.jobinfo.setText(('月底不足时按最后一天。' if self.cycle.currentIndex()==2 else '')+'关机后自动开机需主板支持。请保持供电，错过时开机补导。')
     def selectFile(self):
         path,_=QFileDialog.getOpenFileName(self,'选择考勤数据库',self.local.text() or os.path.expanduser('~'),'SQLite (*.db *.sqlite *.sqlite3);;全部文件 (*)')
         if path:self.local.setText(path)
@@ -232,7 +278,7 @@ class Preferences(QDialog):
         a=self.owner.start.date().toString('yyyy.MM.dd');b=self.owner.end.date().toString('yyyy.MM.dd')
         self.sample.setText(self.unit.text().strip()+self.title.text().strip()+'（'+a+'-'+b+'）')
     def value(self):
-        return dict(Server=self.server.text().strip(),Share=self.share.text().strip(),Path=self.path.text().strip().lstrip('/'),Guest=bool(self.login.currentIndex()),Local=self.local.text().strip() if self.kind.currentIndex() else '',Output=os.path.expanduser(self.output.text().strip()),Unit=self.unit.text().strip(),Title=self.title.text().strip(),Job=dict(Enabled=self.enabled.isChecked(),Cycle=['day','week','month'][self.cycle.currentIndex()],Weekday=self.weekday.currentIndex()+1,Monthday=self.monthday.currentIndex()+1,At=self.when.time().toString('HH:mm'),What=['list','stats','both'][self.reports.currentIndex()]))
+        return dict(Wake=self.wake.isChecked(),WakeMinutes=self.lead.value(),Server=self.server.text().strip(),Share=self.share.text().strip(),Path=self.path.text().strip().lstrip('/'),Guest=bool(self.login.currentIndex()),Local=self.local.text().strip() if self.kind.currentIndex() else '',Output=os.path.expanduser(self.output.text().strip()),Unit=self.unit.text().strip(),Title=self.title.text().strip(),Job=dict(Enabled=self.enabled.isChecked(),Cycle=['day','week','month'][self.cycle.currentIndex()],Weekday=self.weekday.currentIndex()+1,Monthday=self.monthday.currentIndex()+1,At=self.when.time().toString('HH:mm'),What=['list','stats','both'][self.reports.currentIndex()]))
     def valid(self):
         p=self.value()
         if self.kind.currentIndex()==1 and not os.path.isfile(p['Local']):return '请选择现有的本地数据库。'
@@ -241,6 +287,13 @@ class Preferences(QDialog):
     def accept(self):
         err=self.valid()
         if err:QMessageBox.warning(self,'请检查设置',err);return
+        if self.wake.isChecked() and self.enabled.isChecked() and (self.timerState.text()!=RUNNING or not rtcInstalled()):
+            self.tabs.setCurrentIndex(2)
+            if self.timerState.text()=='任务属于其他用户':
+                self.tip.setText('定时任务属于其他用户，请由该用户设置自动开机。')
+                return
+            self.installTimer()
+            return
         super().accept()
     def testConnection(self):
         err=self.valid()
@@ -378,7 +431,7 @@ class Review(QDialog):
         return {'Day':day,'Slots':[w.currentData() for w in self.picks] if self.manual.isChecked() and day!='rest' else None,'Reason':self.reason.text()}
 class Window(QWidget):
     def __init__(self,cmd,args):
-        super().__init__();self.setObjectName('main');self.resize(min(1260,QApplication.primaryScreen().availableGeometry().width()-20),min(760,QApplication.primaryScreen().availableGeometry().height()-65));self.setWindowTitle('考勤报表 2.6')
+        super().__init__();self.setObjectName('main');self.resize(min(1260,QApplication.primaryScreen().availableGeometry().width()-20),min(760,QApplication.primaryScreen().availableGeometry().height()-65));self.setWindowTitle('考勤报表 2.7')
         self.systemState=timerStatus();self.pendingInstall=None
         self.setWindowIcon(QIcon.fromTheme('application-pdf'))
         self.data={};self.buffer=bytearray();self.items=[];self.index=0;self.busy=False
@@ -582,7 +635,8 @@ class Window(QWidget):
         if self.action=="config":
             names=self.data['Config'].get('Include')
             self.note.setText(('已保存 %d 人。'%len(names) if names else '')+"新设置用于预览及之后的报表、补打。")
-        if self.action=='settings':self.note.setText('设置已保存。'+('正在自动预览。' if not reply['Report'] else ''))
+        if self.action=='settings':
+            self.note.setText('设置已保存。已安装的定时任务约一分钟后同步，关机前请核对闹钟。')
         if reply.get('Notice'):self.note.setText(reply['Notice'])
         if pending:pending.authorize()
         if reply['Path']:

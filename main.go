@@ -338,16 +338,7 @@ func main() {
 		}
 	})
 	if *wake {
-		if !o.job.Enabled {
-			fmt.Println(0)
-			return
-		}
-		now := time.Now()
-		when := o.job.next(now).Add(-5 * time.Minute)
-		if !when.After(now) {
-			when = now.Add(time.Minute)
-		}
-		fmt.Println(when.Unix())
+		fmt.Println(prefs.nextWake(time.Now()))
 		return
 	}
 	if o.auto {

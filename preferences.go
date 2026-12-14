@@ -13,7 +13,8 @@ import (
 
 type preferences struct {
 	Server, Share, Path, Local, Output, Unit, Title string
-	Guest                                           bool
+	Guest, Wake                                     bool
+	WakeMinutes                                     int
 	Job                                             job
 }
 type job struct {
@@ -26,7 +27,7 @@ type job struct {
 func initialPrefs() preferences {
 	home, _ := os.UserHomeDir()
 	_, ge := os.Stat(filepath.Join(home, ".config", "weekly-attendance", "guest"))
-	return preferences{Path: "app.db", Guest: ge == nil, Output: filepath.Join(home, "考勤周报"), Title: "考勤", Job: job{true, "week", 1, 1, "08:00", "list"}}
+	return preferences{WakeMinutes: 5, Path: "app.db", Guest: ge == nil, Output: filepath.Join(home, "考勤周报"), Title: "考勤", Job: job{true, "week", 1, 1, "08:00", "list"}}
 }
 func (p preferences) validate() error {
 	if !filepath.IsAbs(p.Output) || strings.TrimSpace(p.Title) == "" {
@@ -50,6 +51,9 @@ func (p preferences) validate() error {
 				return errors.New("共享内路径不能含空目录、. 或 ..")
 			}
 		}
+	}
+	if p.Wake && (p.WakeMinutes < 1 || p.WakeMinutes > 60) {
+		return errors.New("开机提前时间应为 1 到 60 分钟")
 	}
 	j := p.Job
 	t, e := time.Parse("15:04", j.At)
@@ -136,4 +140,14 @@ func (j job) period(t time.Time) span {
 		m := monday(a)
 		return span{plus(m, -7), plus(m, -1), "周报"}
 	}
+}
+
+// Keep the wake option separate from the export cursor, even when the lead
+// time crosses midnight. After wake, arm the next cycle only once.
+func (p preferences) nextWake(now time.Time) int64 {
+	if !p.Wake || !p.Job.Enabled {
+		return 0
+	}
+	lead := time.Duration(p.WakeMinutes) * time.Minute
+	return p.Job.next(now.Add(lead)).Add(-lead).Unix()
 }

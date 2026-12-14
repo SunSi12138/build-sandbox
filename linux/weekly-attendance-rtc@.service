@@ -1,0 +1,11 @@
+[Unit]
+Description=Update attendance RTC wake alarm for user %i
+After=local-fs.target time-sync.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/kylin-attendance/rtc_wake.py sync %i
+TimeoutStartSec=15s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full

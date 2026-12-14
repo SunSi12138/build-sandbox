@@ -77,3 +77,39 @@ func TestMergeNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWakePlan(t *testing.T) {
+	p := initialPrefs()
+	friday := tm("2026-12-11").Add(17 * time.Hour)
+	if p.nextWake(friday) != 0 || p.WakeMinutes != 5 {
+		t.Fatal("RTC must default to off with a five-minute lead")
+	}
+	p.Wake = true
+	expect := func(now, want time.Time) {
+		t.Helper()
+		if got := time.Unix(p.nextWake(now), 0); !got.Equal(want) {
+			t.Fatalf("at %v: got %v, want %v", now, got.In(zone), want)
+		}
+	}
+	mon := tm("2026-12-14").Add(7*time.Hour + 55*time.Minute)
+	expect(friday, mon)
+	expect(mon.Add(-time.Second), mon)
+	expect(mon, plus(mon, 7))
+	expect(mon.Add(time.Minute), plus(mon, 7))
+	p.Job.At = "00:03"
+	p.WakeMinutes = 10
+	expect(friday, tm("2026-12-14").Add(-7*time.Minute))
+	p.Job.Cycle = "month"
+	p.Job.Monthday = 31
+	expect(tm("2028-02-10"), tm("2028-02-29").Add(-7*time.Minute))
+	p.Job.Cycle = "day"
+	expect(tm("2026-12-31"), tm("2027-01-01").Add(-7*time.Minute))
+	p.Job.Enabled = false
+	if p.nextWake(friday) != 0 {
+		t.Fatal("disabled export must cancel wake")
+	}
+	p.WakeMinutes = 0
+	if p.validate() == nil {
+		t.Fatal("invalid lead accepted")
+	}
+}

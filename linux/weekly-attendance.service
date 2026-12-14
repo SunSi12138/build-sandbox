@@ -1,7 +1,7 @@
 [Unit]
 Description=Attendance PDF scheduler
 After=network-online.target
-Wants=network-online.target
+Wants=network-online.target weekly-attendance-rtc@USER_ID.service
 StartLimitIntervalSec=0
 
 [Service]

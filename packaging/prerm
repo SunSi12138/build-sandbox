@@ -3,6 +3,9 @@ set -eu
 if [ "$1" = remove ] && grep -qxF 'ExecStart=/usr/lib/kylin-attendance/weekly-attendance -auto' /etc/systemd/system/weekly-attendance.service 2>/dev/null;then
     systemctl disable --now weekly-attendance.timer || true
     systemctl stop weekly-attendance.service || true
+    uid=$(sed -n 's/^User=\([0-9][0-9]*\)$/\1/p' /etc/systemd/system/weekly-attendance.service)
+    if [ -n "$uid" ]; then systemctl stop "weekly-attendance-rtc@$uid.service" || true; fi
+    /usr/lib/kylin-attendance/rtc_wake.py remove || echo '请检查 RTC 闹钟是否需要手动撤销。' >&2
     rm -f /etc/systemd/system/weekly-attendance.service /etc/systemd/system/weekly-attendance.timer
     systemctl daemon-reload || true
 fi

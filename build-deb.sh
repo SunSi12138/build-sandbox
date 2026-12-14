@@ -26,6 +26,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 for file in Path("linux").glob("*.py"):
     compile(file.read_bytes(), str(file), "exec")
 PY
+/usr/bin/python3 linux/test_rtc.py
 bash -n linux/configure-timer
 sh -n packaging/prerm
 go test "${flags[@]}" ./...
@@ -42,14 +43,15 @@ for arch in "${arches[@]}"; do
   install -d "$app" "$root/DEBIAN"
   GOOS=linux GOARCH="$arch" go build "${flags[@]}" -trimpath -ldflags='-s -w' -o "$app/weekly-attendance" .
   chmod 755 "$app/weekly-attendance"
-  install -m755 linux/window.py linux/configure-timer "$app/"
+  install -m755 linux/window.py linux/configure-timer linux/rtc_wake.py "$app/"
   install -m755 linux/pdf.py "$app/attendance-pdf.py"
+  install -Dm644 linux/weekly-attendance-rtc@.service "$root/lib/systemd/system/weekly-attendance-rtc@.service"
   install -m644 linux/weekly-attendance.{timer,service} "$app/"
   install -Dm644 linux/kylin-attendance.desktop "$root/usr/share/applications/kylin-attendance.desktop"
   install -Dm644 THIRD-PARTY.txt "$root/usr/share/doc/kylin-attendance/copyright"
   install -m755 packaging/prerm "$root/DEBIAN/prerm"
   sed "s/@ARCH@/$arch/g" packaging/control > "$root/DEBIAN/control"
-  (cd "$root" && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > DEBIAN/md5sums)
+  (cd "$root" && find usr lib -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > DEBIAN/md5sums)
   dpkg-deb --root-owner-group -Zxz -z3 --build "$root" "$work/$deb"
   mv -f "$work/$deb" "dist/$deb"
   (cd dist && sha256sum "$deb" > "$deb.sha256" && sha256sum -c "$deb.sha256")

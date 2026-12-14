@@ -17,7 +17,7 @@ elif [[ -e "$dir/$name.timer" ]];then
 fi
 work=$(mktemp -d "$dir/.kylin-attendance.XXXXXXXX")
 trap 'rm -f "$work/$name.service" "$work/$name.timer"; rmdir "$work"' EXIT
-sed "s/^User=USER_ID$/User=$uid/" "$base/$name.service" >"$work/$name.service"
+sed "s/USER_ID/$uid/g" "$base/$name.service" >"$work/$name.service"
 install -m644 "$base/$name.timer" "$work/$name.timer"
 for ext in service timer;do mv -fT "$work/$name.$ext" "$dir/$name.$ext";done
 systemctl daemon-reload
@@ -25,4 +25,5 @@ systemctl enable "$name.timer"
 systemctl restart "$name.timer"
 systemctl is-active --quiet "$name.timer"
 systemctl is-enabled --quiet "$name.timer"
+systemctl start "$name-rtc@$uid.service" || echo 'RTC 闹钟未设置，请检查自动开机状态。'
 systemctl start --no-block "$name.service"
