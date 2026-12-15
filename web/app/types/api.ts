@@ -72,8 +72,9 @@ export interface PhotoDto {
   id: string; width: number; height: number; phase: PhotoPhase; url: string; uploadedAt: string
   inspectionId: string | null; issueId: string | null; actionId: string | null
   pointId: string | null; campaignId: string | null; hasThumb: boolean
+  sitePhotoId?: string | null; isOperation?: boolean
 }
-export interface PhotoUploadDto { id: string; width: number; height: number }
+export interface PhotoUploadDto { id: string; width: number; height: number; sitePhotoId?: string | null }
 export interface IssueReminderGroupDto { count: number; items: IssueDto[] }
 export interface PointReminderGroupDto { count: number; items: PointDto[] }
 export interface DashboardDto {
