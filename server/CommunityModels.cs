@@ -6,7 +6,9 @@ namespace StreetEcoTool;
 public sealed record GeoShape(string Type, double[][] Coordinates, double[][][]? Areas = null);
 public sealed record ShapeWrite(GeoShape Shape, int Revision = 0);
 public sealed record MapUseLabel(string Id, string Name, string PurposeName, string Icon);
-public sealed record MapFeatureDto(string Id, string Kind, string Name, string CommunityId, GeoShape Shape, int Revision, int OpenIssues = 0, bool Disabled = false, string TypeId = "", string Color = "#087f70", string[]? PurposeIds = null, MapUseLabel[]? Uses = null);
+public sealed record MapFeatureDto(string Id, string Kind, string Name, string CommunityId, GeoShape Shape, int Revision, int OpenIssues = 0, bool Disabled = false, string TypeId = "", string Color = "#087f70", string[]? PurposeIds = null, MapUseLabel[]? Uses = null,
+    int PointRevision = 0, int InspectionCount = 0, int IssueCount = 0, int OverdueCount = 0, int AwaitingReview = 0,
+    string? LastInspectionDate = null, string Address = "", string Contact = "");
 public sealed record MapLayerDto(string Id, string Name, string Folder, string Scheme, bool Enabled, bool IsDefault, double Opacity, int MinZoom, int MaxZoom, int SortOrder, string UrlTemplate = "", string ApiKey = "", string Subdomains = "0,1,2,3", bool UpdateCache = false, int CacheVersion = 0, bool Annotation = false, string MapKey = "", string TileType = "raster", string StyleJson = "")
 {
     public MapArchiveInfo? Archive { get; init; }

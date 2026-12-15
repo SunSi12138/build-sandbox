@@ -84,39 +84,71 @@ public sealed partial class Store
 
     public MapStateDto GetMapState()
     {
-        lock (_gate)
-        {
-            var features = new List<MapFeatureDto>();
-            using (var command = Command("""
-                SELECT p.id,p.name,p.community_id,p.longitude,p.latitude,p.disabled,s.shape,COALESCE(s.revision,0),
-                  (SELECT COUNT(*) FROM active_issues x JOIN active_inspections n ON n.id=x.inspection_id WHERE n.point_id=p.id AND x.status<>'closed')
-                FROM points p LEFT JOIN map_shapes s ON s.kind='point' AND s.record_id=p.id;
-                """))
-            using (var rows = command.ExecuteReader())
-                while (rows.Read())
-                {
-                    var shape = rows.IsDBNull(6) ? rows.IsDBNull(3) || rows.IsDBNull(4) ? null : new GeoShape("Point", [[rows.GetDouble(3), rows.GetDouble(4)]])
-                        : JsonSerializer.Deserialize(rows.GetString(6), CommunityJsonContext.Default.GeoShape);
-                    if (shape is not null) features.Add(new(rows.GetString(0), "point", rows.GetString(1), rows.GetString(2), shape, rows.GetInt32(7), rows.GetInt32(8), rows.GetInt32(5) != 0));
-                }
-            using (var command = Command("SELECT c.id,c.name,s.shape,s.revision FROM communities c JOIN map_shapes s ON s.kind='grid' AND s.record_id=c.id;"))
-            using (var rows = command.ExecuteReader())
-                while (rows.Read()) features.Add(new(rows.GetString(0), "grid", rows.GetString(1), rows.GetString(0), JsonSerializer.Deserialize(rows.GetString(2), CommunityJsonContext.Default.GeoShape)!, rows.GetInt32(3)));
+        lock (_gate) return new(GetDisplayMapLayers(), ReadMapFeatures());
+    }
 
-            var purposes = ListCommunityRecords("purpose-type", includeArchived:true);
-            var uses = ListCommunityRecords("use").Where(x => JsonText(x.Data, "state") != "已结束").GroupBy(x => x.ParentId).ToDictionary(x => x.Key, x => x.ToArray());
-            return new(GetDisplayMapLayers(), features.Select(f =>
+    // Keep visit totals independent of issue multiplicity. The same projection is
+    // used when returning a single edited feature, without opening the tile archives.
+    private MapFeatureDto[] ReadMapFeatures(string? kind = null, string? id = null)
+    {
+        var features = new List<MapFeatureDto>();
+        if (kind is null or "point")
+        {
+            var purposes = ListCommunityRecords("purpose-type", includeArchived: true).ToDictionary(p => p.Id);
+            var uses = ListCommunityRecords("use", id).Where(x => JsonText(x.Data, "state") != "已结束")
+                .ToLookup(x => x.ParentId);
+            using var command = Command("""
+                WITH visits AS (
+                  SELECT point_id, COUNT(*) AS total,
+                    MAX(CASE WHEN result<>'incomplete' AND inspection_date<=$today THEN inspection_date END) AS last_date
+                  FROM active_inspections WHERE $id IS NULL OR point_id=$id GROUP BY point_id
+                ), problems AS (
+                  SELECT n.point_id, COUNT(*) AS total, SUM(x.status<>'closed') AS outstanding,
+                    SUM(x.status<>'closed' AND x.deadline<$today) AS overdue, SUM(x.status='feedback') AS feedback
+                  FROM active_inspections n JOIN active_issues x ON x.inspection_id=n.id
+                  WHERE $id IS NULL OR n.point_id=$id GROUP BY n.point_id
+                ), revisions AS (
+                  SELECT record_id, COUNT(*) AS revision FROM community_history
+                  WHERE kind='point' AND ($id IS NULL OR record_id=$id) GROUP BY record_id
+                )
+                SELECT p.id,p.name,p.community_id,p.longitude,p.latitude,p.disabled,s.shape,COALESCE(s.revision,0),
+                  COALESCE(i.outstanding,0),p.type_id,p.color,COALESCE(r.revision,0),COALESCE(v.total,0),
+                  COALESCE(i.total,0),COALESCE(i.overdue,0),COALESCE(i.feedback,0),v.last_date,p.address,p.contact
+                FROM points p LEFT JOIN map_shapes s ON s.kind='point' AND s.record_id=p.id
+                  LEFT JOIN visits v ON v.point_id=p.id LEFT JOIN problems i ON i.point_id=p.id
+                  LEFT JOIN revisions r ON r.record_id=p.id
+                WHERE ($id IS NULL OR p.id=$id) AND (s.shape IS NOT NULL OR (p.longitude IS NOT NULL AND p.latitude IS NOT NULL));
+                """, null, ("$today", Today), ("$id", id));
+            using var rows = command.ExecuteReader();
+            while (rows.Read())
             {
-                if (f.Kind == "grid") return f with { Color = RequireCommunity(f.Id).Color, Uses = [] };
-                var point = GetPointInternal(f.Id);
-                var ids = uses.GetValueOrDefault(f.Id, []).Select(x => JsonText(x.Data, "purposeId")).Where(x => x.Length > 0).Distinct().ToArray();
-                var labels = uses.GetValueOrDefault(f.Id, []).Select(x => {
-                    var purpose = purposes.FirstOrDefault(p=>p.Id==JsonText(x.Data,"purposeId"));
-                    return new MapUseLabel(x.Id,x.Name,purpose?.Name??"未分类",purpose is null?"📌":JsonText(purpose.Data,"icon"));
+                var pointId = rows.GetString(0);
+                var shape = rows.IsDBNull(6) ? new GeoShape("Point", [[rows.GetDouble(3), rows.GetDouble(4)]])
+                    : JsonSerializer.Deserialize(rows.GetString(6), CommunityJsonContext.Default.GeoShape)!;
+                var ids = uses[pointId].Select(x => JsonText(x.Data, "purposeId")).Where(x => x.Length > 0).Distinct().ToArray();
+                var labels = uses[pointId].Select(x =>
+                {
+                    var purpose = purposes.GetValueOrDefault(JsonText(x.Data, "purposeId"));
+                    return new MapUseLabel(x.Id, x.Name, purpose?.Name ?? "未分类", purpose is null ? "📌" : JsonText(purpose.Data, "icon"));
                 }).ToArray();
-                return f with { TypeId = point.TypeId, Color = point.Color, PurposeIds = ids, Uses = labels };
-            }).ToArray());
+                features.Add(new(pointId, "point", rows.GetString(1), rows.GetString(2), shape,
+                    rows.GetInt32(7), rows.GetInt32(8), rows.GetInt32(5) != 0, rows.GetString(9), rows.GetString(10), ids, labels,
+                    rows.GetInt32(11), rows.GetInt32(12), rows.GetInt32(13), rows.GetInt32(14), rows.GetInt32(15),
+                    NullableString(rows, 16), rows.GetString(17), rows.GetString(18)));
+            }
         }
+        if (kind is null or "grid")
+        {
+            using var command = Command("""
+                SELECT c.id,c.name,s.shape,s.revision,c.color FROM communities c
+                JOIN map_shapes s ON s.kind='grid' AND s.record_id=c.id WHERE $id IS NULL OR c.id=$id;
+                """, null, ("$id", id));
+            using var rows = command.ExecuteReader();
+            while (rows.Read()) features.Add(new(rows.GetString(0), "grid", rows.GetString(1), rows.GetString(0),
+                JsonSerializer.Deserialize(rows.GetString(2), CommunityJsonContext.Default.GeoShape)!, rows.GetInt32(3),
+                Color: rows.GetString(4), Uses: []));
+        }
+        return [.. features];
     }
 
     public MapFeatureDto SaveShape(string kind, string id, ShapeWrite request)
@@ -144,7 +176,7 @@ public sealed partial class Store
             }
             AddCommunityHistory(kind, id, before, json, "修改地图位置", transaction);
             transaction.Commit();
-            return GetMapState().Features.Single(x => x.Id == id && x.Kind == kind);
+            return ReadMapFeatures(kind, id).Single();
         }
     }
 
