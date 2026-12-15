@@ -119,6 +119,7 @@ export interface TagDto { id: string; name: string; disabled: boolean; usageCoun
 export type MatterStatus = 'pending' | 'processing' | 'closed'
 export interface MatterLinkDto { id: string; title: string; status: MatterStatus }
 export interface MatterWriteRequest {
+  pointIds?: string[]; inspectionIds?: string[]; activityIds?: string[]
   title: string; source: string; receivedDate: string; content: string; pointId?: string | null; location?: string; deadline?: string | null;
   handler?: string; referenceNumber?: string; contact?: string; phone?: string; tagIds?: string[]
 }

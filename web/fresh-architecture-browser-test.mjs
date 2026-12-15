@@ -183,6 +183,17 @@ export async function verifyFreshArchitecture({ browser, origin, api, test, boot
       assert(data.inspections.length && data.activities.length)
       await expect(page.getByRole('heading', { name: '标签与关联', exact: true })).toBeVisible()
       await page.screenshot({ path: path.join(evidence, 'matter-relations.png'), fullPage: true })
+      await page.getByRole('link', { name: '编辑信息', exact: true }).click()
+      await expect(page.getByLabel('关联点位', { exact: true })).toContainText(point.name)
+      await expect(page.getByLabel('关联排查', { exact: true })).toContainText(point.name)
+      await expect(page.getByLabel('关联活动', { exact: true })).toContainText('事项后续宣传活动')
+      const written = response('/matters/' + matter.id, 'PUT')
+      await page.getByTestId('matter-save').click()
+      const result = await written
+      assert.equal(result.status(), 200)
+      for (const key of ['pointIds', 'activityIds', 'inspectionIds', 'tagIds'])
+        assert(!(key in result.request().postDataJSON()))
+      await page.waitForURL('**/#/matters/' + matter.id)
     })
     await test('N08 previous issues can be processed without submitting the new inspection', async () => {
       const record = await api('/inspections', { method: 'POST', body: {

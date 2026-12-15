@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import type { MatterDetailDto, MatterDto } from '~/types/api'
+import type { MatterDetailDto } from '~/types/api'
 import { errorMessage, queryText } from '~/utils/format'
 definePageMeta({ formPage: true })
 const route = useRoute()
 const sourceReturn = computed(() => { const point = queryText(route.query.pointId); return /^[0-9a-f]{32}$/.test(point) ? `/points/${point}` : '' })
-const id = computed(() => queryText(route.query.edit)), detail = ref<MatterDto | null>(null), loading = ref(false), error = ref('')
+const id = computed(() => queryText(route.query.edit)), detail = ref<MatterDetailDto | null>(null), loading = ref(false), error = ref('')
 useHead({ title: () => id.value ? '编辑事项' : '登记事项' })
 const detailRequest = useLatestRequest()
 async function refresh() {
@@ -14,7 +14,7 @@ async function refresh() {
     const result = recordId ? await $fetch<MatterDetailDto>(`/api/matters/${recordId}`, { signal: request.signal }) : null
     if (!request.isCurrent()) return
     if (result?.matter.status === 'closed') throw new Error('事项已办结，请先重新办理后修改。')
-    detail.value = result?.matter ?? null
+    detail.value = result
   } catch (cause) { if (request.isCurrent()) error.value = errorMessage(cause) }
   finally { if (request.isCurrent()) loading.value = false }
 }

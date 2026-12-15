@@ -4,12 +4,16 @@ import { errorMessage } from '~/utils/format'
 
 type Option = { value: string; label: string }
 type Row = { id: string; name?: string; pointName?: string; date?: string; address?: string; inspector?: string }
+const emit = defineEmits<{ selection: [items: Option[]] }>()
 const model = defineModel<string[]>({ required: true })
 const props = defineProps<{ resource: 'points' | 'inspections' | 'activities'; label: string; selected: Option[]; disabled: boolean }>()
 const search = ref(''), error = ref(''), loading = ref(false), page = ref(1), more = ref(false)
 const selected = ref([...props.selected]), results = ref<Option[]>([])
 const items = computed(() => [...new Map([...selected.value, ...results.value].map(item => [item.value, item])).values()])
-watch(model, ids => { selected.value = items.value.filter(item => ids.includes(item.value)) }, { deep: true })
+watch(model, ids => {
+  selected.value = items.value.filter(item => ids.includes(item.value))
+  emit('selection', selected.value)
+}, { deep: true })
 const requests = useLatestRequest()
 let timer: ReturnType<typeof setTimeout> | undefined
 async function load(next: number) {
