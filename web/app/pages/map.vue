@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { MapState, MapFeature, GeoShape, CommunityRecord, UseData } from '~/types/community'
+import type { MapState, MapFeature, GeoShape, CommunityRecord, UseData, PurposeData } from '~/types/community'
 import type { PointDto, PointDetailDto, CommunityDto } from '~/types/api'
 import { errorMessage } from '~/utils/format'
 import { gridDescendants } from '~/utils/gridTree'
@@ -8,8 +8,8 @@ const listMode=computed(()=>route.query.view==='list')
 function switchMode(mode:'map'|'list'){void router.replace({path:'/map',query:{...route.query,view:mode==='list'?'list':undefined,place:undefined}})}
 const returnTo=computed(()=>selected.value?.kind==='point'?`/map?place=${selected.value.id}`:'/map')
 const { bootstrap, load: loadBootstrap } = useAppData()
-const { purposes, purpose, loadPurposes } = usePurposeCatalog()
-const mapState=ref<MapState>({layers:[],features:[]}),error=ref(''),query=ref(''),loading=ref(false),mapLoaded=ref(false),mapReady=ref(false)
+const { purposes, purpose } = usePurposeCatalog()
+const mapState=ref<MapState>({layers:[],features:[]}),error=ref(''),query=useState('community-map-search',()=>''),loading=ref(false),mapLoaded=ref(false),mapReady=ref(false)
 const localLayerVisibility=useState<Record<string,boolean>>('community-map-layer-visibility',()=>({}))
 const selected=ref<MapFeature|null>(null),detail=ref<PointDetailDto|null>(null),uses=ref<CommunityRecord<UseData>[]>([])
 const useId=ref(''),useOpen=ref(false),inspectionId=ref(''),mobilePane=ref('place'),showEnded=ref(false)
@@ -71,20 +71,118 @@ const selectedGridIds=computed(()=>filter.grid==='all'?null:gridDescendants(boot
 const boundaryTarget=computed(()=>selected.value?.kind==='grid'?selected.value.id:filter.grid==='all'?'':filter.grid)
 const types=computed(()=>[{label:'全部场所形态',value:'all'},...(bootstrap.value?.pointTypes??[]).map(x=>({label:x.name,value:x.id}))])
 const purposeOptions=computed(()=>[{label:'全部用途',value:'all'},...purposes.value.filter(x=>!x.archived).map(x=>({label:`${x.data.icon} ${x.name}`,value:x.id}))])
-const filtered=computed(()=>mapState.value.features.filter(x=>!x.disabled&&(x.kind==='grid'?showGridBoundaries.value&&(!selectedGridIds.value||selectedGridIds.value.has(x.id)):(!selectedGridIds.value||selectedGridIds.value.has(x.communityId))&&(filter.type==='all'||x.typeId===filter.type)&&(filter.purpose==='all'||x.purposeIds?.includes(filter.purpose))&&(!filter.issues||x.openIssues>0))).filter(x=>!query.value.trim()||[x.name,...(x.uses??[]).flatMap(u=>[u.name,u.purposeName])].some(name=>name.toLowerCase().includes(query.value.trim().toLowerCase()))))
+const searchTerm = computed(() => query.value.trim().toLowerCase())
+const filtered = computed(() => mapState.value.features.filter(item => {
+  if (item.disabled) return false
+  if (item.kind === 'grid') return showGridBoundaries.value && (!selectedGridIds.value || selectedGridIds.value.has(item.id))
+  if (selectedGridIds.value && !selectedGridIds.value.has(item.communityId)) return false
+  if (filter.type !== 'all' && item.typeId !== filter.type) return false
+  if (filter.purpose !== 'all' && !item.purposeIds?.includes(filter.purpose)) return false
+  if (filter.issues && !item.openIssues) return false
+  if (!searchTerm.value) return true
+  return [item.name, item.address, item.contact, ...(item.uses ?? []).flatMap(u => [u.name, u.purposeName, u.contact])]
+    .some(value => value?.toLowerCase().includes(searchTerm.value))
+}))
+function clearFilters() {
+  Object.assign(filter, { grid: 'all', type: 'all', purpose: 'all', issues: false })
+  query.value = ''
+  searchResults.value = false
+}
+function searchChanged() {
+  searchResults.value = true
+  filterOpen.value = false
+  layerOpen.value = false
+}
 const matches=computed(()=>filtered.value.filter(x=>x.kind==='point'))
 const exportFeatures=computed(()=>exportAll.value?mapState.value.features:filtered.value)
 const exportPointCount=computed(()=>exportFeatures.value.filter(x=>x.kind==='point'&&!x.disabled).length)
 const focusPadding=computed(()=>typeof window!=='undefined'&&window.innerWidth>=1100?[90,60,60,Math.min(window.innerWidth*.42,430)]:[Math.min(190,window.innerHeight*.23),25,Math.round(window.innerHeight*.54),25])
 let selectionSequence=0
-async function load(){loading.value=true;try{await Promise.all([loadBootstrap(),loadPurposes()]);const state=await $fetch<MapState>('/api/map');for(const layer of state.layers){const local=localLayerVisibility.value[layer.id];if(local!==undefined)layer.enabled=local}mapState.value=state;mapLoaded.value=true}catch(e){error.value=errorMessage(e)}finally{loading.value=false}}
+let mapRequest: AbortController | undefined
+let refreshTimer: ReturnType<typeof setTimeout> | undefined
+function stopRefresh() {
+  clearTimeout(refreshTimer)
+  mapRequest?.abort()
+  mapRequest = undefined
+  loading.value = false
+}
+async function load() {
+  stopRefresh()
+  const request = new AbortController()
+  mapRequest = request
+  const options = { signal: request.signal }
+  loading.value = true
+  error.value = ''
+  try {
+    const [state, catalog] = await Promise.all([
+      $fetch<MapState>('/api/map', options),
+      $fetch<CommunityRecord<PurposeData>[]>('/api/records/purpose-type', { ...options, query: { all: true } }),
+      loadBootstrap()
+    ])
+    if (request !== mapRequest) return
+    for (const layer of state.layers) layer.enabled = localLayerVisibility.value[layer.id] ?? layer.enabled
+    purposes.value = catalog
+    mapState.value = state
+    mapLoaded.value = true
+    const current = selected.value
+    if (current && !pending.value && !editingTarget.value) {
+      const fresh = state.features.find(x => x.kind === current.kind && x.id === current.id)
+      if (fresh) selected.value = fresh
+      else if (!usePanel.value?.dirty && !usePanel.value?.busy) clearPlaceSelection()
+    }
+  } catch (e) {
+    if (request === mapRequest) error.value = errorMessage(e)
+  } finally {
+    if (request === mapRequest) {
+      mapRequest = undefined
+      loading.value = false
+    }
+  }
+}
 async function choose(item:MapFeature,focus=true,confirmed=false,updateRoute=true){if(!confirmed&&!mayLeaveUse())return;if(updateRoute)void router.replace({query:{...route.query,place:item.kind==='point'?item.id:undefined}});const request=++selectionSequence;searchResults.value=false;filterOpen.value=false;selected.value=item;detail.value=null;uses.value=[];useOpen.value=false;inspectionId.value='';mobilePane.value='place';error.value='';if(focus)canvas.value?.focus(item.shape);if(item.kind!=='point')return;try{const [place,records]=await Promise.all([$fetch<PointDetailDto>(`/api/points/${item.id}`),$fetch<CommunityRecord<UseData>[]>('/api/records/use',{query:{parentId:item.id,all:true}})]);if(request!==selectionSequence)return;detail.value=place;uses.value=records;const active=records.filter(x=>!x.archived&&x.data.state!=='已结束');if(active.length===1){useId.value=active[0]!.id;useOpen.value=true}}catch(e){if(request===selectionSequence)error.value=errorMessage(e)}}
 function clearPlaceSelection(){++selectionSequence;selected.value=null;detail.value=null;uses.value=[];useOpen.value=false;inspectionId.value=''}
 function closePlace(){if(!mayLeaveUse())return;void router.replace({query:{...route.query,place:undefined}});clearPlaceSelection()}
 function openUse(record:CommunityRecord<UseData>|null){if(!mayLeaveUse())return;useId.value=record?.id??'';useOpen.value=true;mobilePane.value='use'}
-async function useSaved(record:CommunityRecord<UseData>){if(!selected.value)return;const feature=selected.value;await load();await choose(mapState.value.features.find(x=>x.id===feature.id&&x.kind==='point')??feature,false);useId.value=record.id;useOpen.value=true;mobilePane.value='use'}
-async function refreshed(){if(!selected.value)return;const feature=selected.value;const check=inspectionId.value;await load();await choose(mapState.value.features.find(x=>x.id===feature.id)??feature,false);inspectionId.value=check;mobilePane.value='inspection'}
-async function saveShape(kind:string,id:string,revision:number){if(!pending.value||sketching.value)return;saving.value=true;error.value='';try{await $fetch(`/api/map/shapes/${kind}/${id}`,{method:'PUT',body:{shape:pending.value,revision},retry:0});cancelGeometry();await load();const feature=mapState.value.features.find(x=>x.kind===kind&&x.id===id);if(feature)await choose(feature,false)}catch(e){error.value=errorMessage(e)}finally{saving.value=false}}
+async function refreshSelection() {
+  const feature = selected.value, request = selectionSequence
+  if (!feature) return false
+  await load()
+  if (request !== selectionSequence) return false
+  const fresh = mapState.value.features.find(x => x.id === feature.id && x.kind === feature.kind)
+  if (!fresh) return false
+  await choose(fresh, false, true, false)
+  return request + 1 === selectionSequence
+}
+async function useSaved(record: CommunityRecord<UseData>) {
+  if (!await refreshSelection()) return
+  useId.value = record.id
+  useOpen.value = true
+  mobilePane.value = 'use'
+}
+async function refreshed() {
+  const check = inspectionId.value
+  if (!await refreshSelection()) return
+  inspectionId.value = check
+  mobilePane.value = 'inspection'
+}
+async function saveShape(kind: string, id: string, revision: number) {
+  if (!pending.value || sketching.value || saving.value) return
+  saving.value = true
+  error.value = ''
+  stopRefresh()
+  try {
+    const feature = await $fetch<MapFeature>(`/api/map/shapes/${kind}/${id}`, {
+      method: 'PUT', body: { shape: pending.value, revision }, retry: 0
+    })
+    cancelGeometry()
+    const items = mapState.value.features
+    const index = items.findIndex(x => x.kind === kind && x.id === id)
+    if (index < 0) items.push(feature)
+    else items[index] = feature
+    await choose(feature, false)
+  } catch (e) { error.value = errorMessage(e) }
+  finally { saving.value = false }
+}
 function newPlace(){editingPoint.value=null;editor.value=true}
 async function created(point:PointDto){cancelGeometry();await load();const feature=mapState.value.features.find(x=>x.kind==='point'&&x.id===point.id);if(feature)await choose(feature)}
 function editShape(){if(selected.value&&mayLeaveUse()){editingTarget.value=selected.value;canvas.value?.edit(selected.value.shape);useOpen.value=false;inspectionId.value=''}}
@@ -94,33 +192,103 @@ async function editFeature(item:MapFeature){if(!mayLeaveUse())return;await choos
 function reloadMapLayers(layers: MapState['layers']) {
   mapState.value.layers = layers.map(layer => ({ ...layer, enabled: localLayerVisibility.value[layer.id] ?? layer.enabled }))
 }
-async function refreshMapFeatures(){if(pending.value)return;try{const [state]=await Promise.all([$fetch<MapState>('/api/map'),loadPurposes()]);mapState.value.features=state.features;reloadMapLayers(state.layers)}catch(e){error.value=errorMessage(e)}}
-function openFilters(){filterOpen.value=!filterOpen.value;if(filterOpen.value){layerOpen.value=false;void refreshMapFeatures()}}
-function openLayers(){layerOpen.value=!layerOpen.value;if(layerOpen.value)filterOpen.value=false}
-function selectPurpose(id:string){filter.purpose=id;void refreshMapFeatures()}
-function onMapReturn(){if(document.visibilityState==='visible')void refreshMapFeatures()}
+function scheduleRefresh() {
+  clearTimeout(refreshTimer)
+  refreshTimer = setTimeout(() => {
+    if (!listMode.value && !loading.value && !pending.value && !sketching.value && !saving.value && !editingTarget.value) void load()
+  }, 180)
+}
+function openFilters() {
+  filterOpen.value = !filterOpen.value
+  if (filterOpen.value) {
+    layerOpen.value = false
+    searchResults.value = false
+    scheduleRefresh()
+  }
+}
+function openLayers() {
+  layerOpen.value = !layerOpen.value
+  if (layerOpen.value) {
+    filterOpen.value = false
+    searchResults.value = false
+  }
+}
+function selectPurpose(id: string) { filter.purpose = id; scheduleRefresh() }
+function onMapReturn() { if (document.visibilityState === 'visible') scheduleRefresh() }
 // Keep URL navigation and user selection separate. The route watcher also handles
 // same-path list links, browser Back/Forward, and direct links during map loading.
 watch([()=>route.query.place, listMode, mapLoaded, mapReady,()=>mapState.value.features],()=>{
   if(listMode.value)return
   const placeId=typeof route.query.place==='string'?route.query.place:''
-  if(!placeId){if(selected.value)clearPlaceSelection();return}
+  if(!placeId){if(selected.value?.kind==='point')clearPlaceSelection();return}
   if(!mapLoaded.value||!mapReady.value)return
   if(selected.value?.kind==='point'&&selected.value.id===placeId)return
   const item=mapState.value.features.find(x=>x.kind==='point'&&x.id===placeId)
   if(item)void choose(item,true,true,false)
   else if(selected.value)clearPlaceSelection()
 },{immediate:true})
-watch(listMode,mode=>{if(mode){mapReady.value=false;clearPlaceSelection()}})
-onMounted(()=>{void load();document.addEventListener('visibilitychange',onMapReturn);window.addEventListener('focus',onMapReturn)})
-onBeforeUnmount(()=>{document.removeEventListener('visibilitychange',onMapReturn);window.removeEventListener('focus',onMapReturn)})
+watch(listMode, mode => {
+  if (mode) {
+    stopRefresh()
+    mapReady.value = false
+    mapLoaded.value = false
+    clearPlaceSelection()
+  } else void load()
+})
+onMounted(() => {
+  if (!listMode.value) void load()
+  document.addEventListener('visibilitychange', onMapReturn)
+  window.addEventListener('focus', onMapReturn)
+})
+onBeforeUnmount(() => {
+  ++selectionSequence
+  stopRefresh()
+  document.removeEventListener('visibilitychange', onMapReturn)
+  window.removeEventListener('focus', onMapReturn)
+})
 useHead({title:'社区地图'})
 </script>
 <template>
   <PointsList v-if="listMode" embedded @view-map="switchMode('map')" />
   <div v-else class="community-map" :class="{'panes-open':selected&&!pending}" data-testid="map-workspace">
     <OfflineMap ref="canvas" v-model="pending" :features="filtered" :layers="mapState.layers" :selected-id="selected?.id" :focus-padding="focusPadding" immersive :load-depth="loadDepth" :export-features="exportFeatures" height="100%" @choose="choose" @edit="editFeature" @begin="beginDrawing" @sketching="sketching=$event" :editable="!usePanel?.dirty && !usePanel?.busy" @ready="mapReady=true" @reload-layers="reloadMapLayers" />
-    <div class="map-search floating"><div class="flex gap-2"><UInput v-model="query" @update:model-value="searchResults=true" placeholder="搜索场所、店名或用途" icon="i-lucide-search" class="min-w-0 flex-1" /><UButton icon="i-lucide-list-filter" aria-label="筛选地图" color="neutral" :variant="filterOpen?'solid':'outline'" @click="openFilters" /><UButton icon="i-lucide-layers" aria-label="图层显示" color="neutral" :variant="layerOpen?'solid':'outline'" @click="openLayers" /><UButton icon="i-lucide-list" aria-label="列表模式" color="neutral" variant="outline" @click="switchMode('list')" /></div><div v-if="filterOpen" class="space-y-3 mt-3"><div class="flex gap-1 flex-wrap"><UButton v-for="item in types" :key="item.value" :label="item.label" size="sm" :variant="filter.type===item.value?'solid':'ghost'" @click="filter.type=item.value" /></div><div class="flex gap-1 flex-wrap"><UButton v-for="item in purposeOptions" :key="item.value" :label="item.label" size="sm" :variant="filter.purpose===item.value?'solid':'ghost'" @click="selectPurpose(item.value)" /></div><UButton label="仅有未完成问题" size="sm" :variant="filter.issues?'solid':'outline'" @click="filter.issues=!filter.issues" /><div class="flex justify-between text-sm text-muted"><span>{{ matches.length }} 个场所</span><button @click="Object.assign(filter,{type:'all',purpose:'all',issues:false});query=''">清空筛选</button></div></div><div v-if="layerOpen" class="space-y-2 mt-3"><p class="text-xs text-muted">本机临时显示设置；图层默认值在系统设置中修改。</p><USwitch v-model="showGridBoundaries" label="网格边界" size="sm" /><USwitch v-for="layer in mapState.layers" :key="layer.id" :model-value="layer.enabled" :label="layer.name" size="sm" @update:model-value="value=>toggleLayer(layer,!!value)" /><UFormField label="影像渲染深度"><USelect v-model="loadDepth" :items="[{label:'0 · 原始层级',value:0},{label:'1 · 高清 +1 级',value:1},{label:'2 · 高清 +2 级',value:2},{label:'3 · 高清 +3 级',value:3}]" class="w-full" /></UFormField><UButton label="导出地图" icon="i-lucide-download" variant="outline" @click="openExport" /></div><div v-if="query && searchResults" class="map-search-results"><button v-for="item in matches.slice(0,20)" :key="item.id" @click="choose(item)">{{ item.name }}</button><p v-if="!matches.length" class="p-2 text-muted">没有匹配场所</p></div></div>
+    <div class="map-search floating">
+      <div class="flex gap-2">
+        <UInput v-model="query" @update:model-value="searchChanged" @focus="searchChanged" @keydown.esc="searchResults=false"
+          placeholder="场所、地址、联系人、用途" aria-label="搜索场所、店名、地址、联系人或用途" icon="i-lucide-search" class="min-w-0 flex-1">
+          <template v-if="query" #trailing>
+            <UButton icon="i-lucide-x" aria-label="清空搜索" size="xs" color="neutral" variant="ghost" @click="query='';searchResults=false" />
+          </template>
+        </UInput>
+        <UButton icon="i-lucide-list-filter" aria-label="筛选地图" color="neutral" :variant="filterOpen?'solid':'outline'" @click="openFilters" />
+        <UButton icon="i-lucide-layers" aria-label="图层显示" color="neutral" :variant="layerOpen?'solid':'outline'" @click="openLayers" />
+        <UButton icon="i-lucide-list" aria-label="列表模式" color="neutral" variant="outline" @click="switchMode('list')" />
+      </div>
+      <div v-if="filterOpen" class="space-y-3 mt-3">
+        <div class="flex gap-1 flex-wrap">
+          <UButton v-for="item in types" :key="item.value" :label="item.label" size="sm" :variant="filter.type===item.value?'solid':'ghost'" @click="filter.type=item.value" />
+        </div>
+        <div class="flex gap-1 flex-wrap">
+          <UButton v-for="item in purposeOptions" :key="item.value" :label="item.label" size="sm" :variant="filter.purpose===item.value?'solid':'ghost'" @click="selectPurpose(item.value)" />
+        </div>
+        <UButton label="仅有未完成问题" size="sm" :variant="filter.issues?'solid':'outline'" @click="filter.issues=!filter.issues" />
+        <div class="flex justify-between text-sm text-muted"><span>{{ matches.length }} 个场所</span><button @click="clearFilters">清空筛选</button></div>
+      </div>
+      <div v-if="layerOpen" class="space-y-2 mt-3">
+        <p class="text-xs text-muted">本机临时显示设置，图层默认值在系统设置中修改。</p>
+        <USwitch v-model="showGridBoundaries" label="网格边界" size="sm" />
+        <USwitch v-for="layer in mapState.layers" :key="layer.id" :model-value="layer.enabled" :label="layer.name" size="sm" @update:model-value="value=>toggleLayer(layer,!!value)" />
+        <UFormField label="影像渲染深度"><USelect v-model="loadDepth" :items="[{label:'0 · 原始层级',value:0},{label:'1 · 高清 +1 级',value:1},{label:'2 · 高清 +2 级',value:2},{label:'3 · 高清 +3 级',value:3}]" class="w-full" /></UFormField>
+        <UButton label="导出地图" icon="i-lucide-download" variant="outline" @click="openExport" />
+      </div>
+      <div v-if="searchTerm && searchResults" class="map-search-results">
+        <button v-for="item in matches.slice(0,20)" :key="item.id" @click="choose(item)">
+          {{ item.name }}<small class="block text-muted">{{ [item.address,item.contact].filter(Boolean).join(' · ') }}</small>
+        </button>
+        <p v-if="matches.length>20" class="p-2 text-sm text-muted">显示前 20 个，共 {{ matches.length }} 个场所</p>
+        <p v-if="!matches.length" class="p-2 text-muted">{{ loading?'搜索中…':'没有匹配场所' }}</p>
+      </div>
+    </div>
     <div class="grid-toolbar floating"><GridTreeSelect v-model="filter.grid" allow-all placeholder="选择地图网格" @update:model-value="gridChanged" /></div>
     <UAlert v-if="error" :description="error" color="error" class="map-error" closable @update:open="value=>{if(!value)error=''}" />
     <div v-if="pending" class="map-save floating">
@@ -159,7 +327,7 @@ useHead({title:'社区地图'})
   </div>
 </template>
 <style scoped>
-.community-map{container-type:inline-size;position:relative;width:100%;height:100%;isolation:isolate;background:#e6e9e5}.floating{background:white;border:1px solid #dfe5e0;border-radius:12px;box-shadow:0 4px 20px #17211e24}.map-search{position:absolute;left:14px;top:14px;width:340px;padding:10px;z-index:12}.map-search-results{max-height:270px;overflow:auto;margin-top:8px}.map-search-results button{display:block;width:100%;padding:9px;text-align:left;border-top:1px solid var(--border)}.map-error{position:absolute;left:370px;right:20px;top:80px;z-index:20}.map-save{position:absolute;bottom:45px;left:50%;transform:translateX(-50%);max-width:calc(100% - 140px);padding:14px;z-index:9}.map-pane-stack{position:absolute;top:78px;left:14px;bottom:34px;z-index:7;display:flex;gap:10px;max-width:calc(100% - 85px);pointer-events:none;align-items:flex-start}.map-pane{width:340px;max-height:100%;display:flex;flex-direction:column;pointer-events:auto;overflow:hidden;flex-shrink:0}.map-pane header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px;border-bottom:1px solid var(--border);flex:none}.map-pane h2{font-size:17px;font-weight:600;line-height:25px}.map-pane header small{font-size:12px;color:var(--text-3)}.pane-scroll{padding:14px;overflow:auto;overscroll-behavior:contain;min-height:0}.place-cover{margin:-14px -14px 12px}.place-cover img{width:100%;max-height:180px;object-fit:cover}.pane-section{border-top:1px solid var(--border);padding-top:14px;margin-top:16px}.pane-section h3{font-weight:600}.pane-section h3 small{color:var(--text-3);font-weight:400}.pane-record{display:flex;align-items:center;gap:10px;width:100%;padding:12px 6px;text-align:left;border-bottom:1px solid var(--border);border-radius:4px}.pane-record strong{display:block;font-weight:500}.pane-record small{display:block;font-size:12px;color:var(--text-3);line-height:20px}.pane-record.active{background:var(--brand-50)}.map-hint{position:absolute;bottom:38px;left:14px;padding:9px 13px;color:var(--text-3);font-size:12px;z-index:3}.grid-toolbar{position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:11;display:flex;gap:10px;align-items:center;padding:8px 10px;max-width:360px}.grid-toolbar>:first-child{width:190px}.grid-toolbar :deep(button[role='switch']){width:32px!important;height:18px!important;min-width:32px!important;min-height:18px!important}.grid-toolbar>:last-child{white-space:nowrap;flex:none}.map-mobile-tabs{display:none}.map-pane :deep(.detail-grid){grid-template-columns:repeat(2,minmax(0,1fr))}
+.community-map{container-type:inline-size;position:relative;width:100%;height:100%;isolation:isolate;background:#e6e9e5}.floating{background:white;border:1px solid #dfe5e0;border-radius:12px;box-shadow:0 4px 20px #17211e24}.map-search{max-height:calc(100% - 44px);overflow:auto;overscroll-behavior:contain;position:absolute;left:14px;top:14px;width:340px;padding:10px;z-index:12}.map-search-results{max-height:270px;overflow:auto;margin-top:8px}.map-search-results button{display:block;width:100%;padding:9px;text-align:left;border-top:1px solid var(--border)}.map-error{position:absolute;left:370px;right:20px;top:80px;z-index:20}.map-save{position:absolute;bottom:45px;left:50%;transform:translateX(-50%);max-width:calc(100% - 140px);padding:14px;z-index:9}.map-pane-stack{position:absolute;top:78px;left:14px;bottom:34px;z-index:7;display:flex;gap:10px;max-width:calc(100% - 85px);pointer-events:none;align-items:flex-start}.map-pane{width:340px;max-height:100%;display:flex;flex-direction:column;pointer-events:auto;overflow:hidden;flex-shrink:0}.map-pane header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px;border-bottom:1px solid var(--border);flex:none}.map-pane h2{font-size:17px;font-weight:600;line-height:25px}.map-pane header small{font-size:12px;color:var(--text-3)}.pane-scroll{padding:14px;overflow:auto;overscroll-behavior:contain;min-height:0}.place-cover{margin:-14px -14px 12px}.place-cover img{width:100%;max-height:180px;object-fit:cover}.pane-section{border-top:1px solid var(--border);padding-top:14px;margin-top:16px}.pane-section h3{font-weight:600}.pane-section h3 small{color:var(--text-3);font-weight:400}.pane-record{display:flex;align-items:center;gap:10px;width:100%;padding:12px 6px;text-align:left;border-bottom:1px solid var(--border);border-radius:4px}.pane-record strong{display:block;font-weight:500}.pane-record small{display:block;font-size:12px;color:var(--text-3);line-height:20px}.pane-record.active{background:var(--brand-50)}.map-hint{position:absolute;bottom:38px;left:14px;padding:9px 13px;color:var(--text-3);font-size:12px;z-index:3}.grid-toolbar{position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:11;display:flex;gap:10px;align-items:center;padding:8px 10px;max-width:360px}.grid-toolbar>:first-child{width:190px}.grid-toolbar :deep(button[role='switch']){width:32px!important;height:18px!important;min-width:32px!important;min-height:18px!important}.grid-toolbar>:last-child{white-space:nowrap;flex:none}.map-mobile-tabs{display:none}.map-pane :deep(.detail-grid){grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(min-width:901px) and (max-width:1250px){.map-pane{width:290px}.map-pane-stack{gap:6px}.map-pane-stack.has-use.has-inspection .map-pane{width:calc((100cqw - 110px)/3)}}
 @media(max-width:1100px){.grid-toolbar{top:76px;left:auto;right:14px;transform:none}}
 @media(max-width:900px){.community-map.panes-open :deep(.layer-dock){display:none}.grid-toolbar{top:126px;left:12px;right:auto;max-width:calc(100% - 24px);z-index:10}.map-search{left:12px;right:12px;width:auto;top:12px}.map-pane-stack{left:12px;right:12px;top:auto;bottom:30px;max-width:none;height:54%;display:flex;flex-direction:column;gap:5px;align-items:stretch}.map-mobile-tabs{display:flex;align-items:center;gap:3px;pointer-events:auto;padding:3px 5px;flex:none}.map-mobile-tabs button{padding:8px 9px;font-size:13px}.map-mobile-tabs button.active{color:var(--brand-700);background:var(--brand-50);border-radius:8px}.map-mobile-tabs :last-child{margin-left:auto}.map-pane{display:none;width:100%;max-height:none;flex:1;min-height:0}.map-pane.mobile-active{display:flex}.map-pane header{padding:9px 12px}.map-pane header h2{font-size:15px}.pane-scroll{padding:12px}.map-save{left:12px;right:12px;transform:none;max-width:none;bottom:34px}.map-error{left:12px;right:12px;top:125px}.map-hint{left:12px;right:100px;bottom:36px;line-height:18px}.map-pane-stack.has-inspection~:deep(.layer-switch){bottom:34px}}
