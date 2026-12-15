@@ -30,21 +30,6 @@ public sealed partial class Store
               SELECT 'issue',id,description,inspection_id FROM issues UNION ALL
               SELECT 'campaign',id,name,point_id FROM campaigns UNION ALL
               SELECT 'use',id,name,parent_id FROM community_records WHERE kind='use';
-            CREATE TRIGGER clear_point_tags AFTER DELETE ON points BEGIN
-              DELETE FROM record_tag_sets WHERE kind='point' AND record_id=OLD.id;
-            END;
-            CREATE TRIGGER clear_inspection_tags AFTER DELETE ON inspections BEGIN
-              DELETE FROM record_tag_sets WHERE kind='inspection' AND record_id=OLD.id;
-            END;
-            CREATE TRIGGER clear_issue_tags AFTER DELETE ON issues BEGIN
-              DELETE FROM record_tag_sets WHERE kind='issue' AND record_id=OLD.id;
-            END;
-            CREATE TRIGGER clear_campaign_tags AFTER DELETE ON campaigns BEGIN
-              DELETE FROM record_tag_sets WHERE kind='campaign' AND record_id=OLD.id;
-            END;
-            CREATE TRIGGER clear_use_tags AFTER DELETE ON community_records BEGIN
-              DELETE FROM record_tag_sets WHERE kind='use' AND record_id=OLD.id;
-            END;
             CREATE TABLE record_photos (
               record_id TEXT NOT NULL REFERENCES community_records(id),
               photo_id TEXT NOT NULL UNIQUE REFERENCES photos(id), active INTEGER NOT NULL DEFAULT 1,
@@ -69,6 +54,11 @@ public sealed partial class Store
             CREATE VIEW active_inspections AS SELECT rowid AS rowid,* FROM inspections WHERE voided=0;
             CREATE VIEW active_issues AS SELECT x.rowid AS rowid,x.* FROM issues x JOIN inspections n ON n.id=x.inspection_id WHERE x.voided=0 AND n.voided=0;
             """, transaction)) command.ExecuteNonQuery();
+        foreach (var sql in TagCleanupTriggers())
+        {
+            using var trigger = Command(sql, transaction);
+            trigger.ExecuteNonQuery();
+        }
         foreach (var name in new[] { "安全检查", "环境卫生", "消防通道", "出租房巡查" })
         {
             using var add = Command("INSERT INTO community_records(id,kind,parent_id,name,body,updated_at) VALUES($id,'inspection-type','',$name,'{\"items\":[]}', $time);", transaction,

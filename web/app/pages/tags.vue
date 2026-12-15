@@ -29,7 +29,7 @@ async function refresh() {
 function link(item: Entry) {
   const group = { point: 'points', use: 'points', campaign: 'campaigns', inspection: 'inspections', issue: 'inspections' }[item.kind]
   const id = item.kind === 'issue' || item.kind === 'use' ? item.parentId : item.id
-  return { path: '/' + group + '/' + id, query: { returnTo: route.fullPath, [item.kind + 'Id']: item.id } }
+  return { path: '/' + group + '/' + id, query: { returnTo: route.fullPath, [item.kind === 'issue' ? 'issue' : item.kind + 'Id']: item.id } }
 }
 onMounted(refresh)
 watch(selected, refresh)

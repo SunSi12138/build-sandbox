@@ -253,8 +253,17 @@ public sealed partial class Store
             using var reader = foreignKeys.ExecuteReader();
             if (reader.Read()) throw new InvalidDataException("数据库记录之间的关联不完整。");
         }
-        if (Number(connection, "SELECT count(*) FROM sqlite_master WHERE type='trigger' OR (type='view' AND name NOT IN ('active_inspections','active_issues'));") != 0)
+        if (Number(connection, "SELECT count(*) FROM sqlite_master WHERE type='view' AND name NOT IN ('active_inspections','active_issues','tagged_records');") != 0)
             throw new InvalidDataException("备份包含非预期的数据库对象。");
+        using (var triggers = connection.CreateCommand())
+        {
+            triggers.CommandText = "SELECT sql FROM sqlite_master WHERE type='trigger';";
+            var expected = TagCleanupTriggers();
+            using var rows = triggers.ExecuteReader();
+            while (rows.Read())
+                if (!expected.Remove(rows.GetString(0))) throw new InvalidDataException("备份包含非预期的数据库对象。");
+            if (expected.Count != 0) throw new InvalidDataException("备份缺少标签清理规则。");
+        }
         if (Number(connection, "SELECT count(*) FROM settings WHERE id=1 AND jpeg_quality BETWEEN 1 AND 100;") != 1)
             throw new InvalidDataException("备份的设置记录不完整。");
         // Read all required columns before replacing a live database, including columns

@@ -20,6 +20,14 @@ internal partial class TagJsonContext : JsonSerializerContext;
 
 public sealed partial class Store
 {
+    private static HashSet<string> TagCleanupTriggers()
+    {
+        static string Cleanup(string kind, string table) =>
+            $"CREATE TRIGGER clear_{kind}_tags AFTER DELETE ON {table} BEGIN DELETE FROM record_tag_sets WHERE kind='{kind}' AND record_id=OLD.id; END";
+        return [Cleanup("point","points"), Cleanup("inspection","inspections"), Cleanup("campaign","campaigns"),
+            Cleanup("issue","issues"), Cleanup("use","community_records")];
+    }
+
     internal void MapTags(WebApplication app)
     {
         var json = TagJsonContext.Default;
