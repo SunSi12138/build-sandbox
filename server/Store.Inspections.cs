@@ -6,14 +6,22 @@ namespace StreetEcoTool;
 
 public sealed partial class Store
 {
-    private const string InspectionSelect = """
+    private const string InspectionRectifySql = """
+        CASE
+            WHEN n.result='normal' THEN 'none'
+            WHEN n.result='issues' AND NOT EXISTS(SELECT 1 FROM active_issues ax WHERE ax.inspection_id=n.id) THEN 'voided'
+            WHEN n.result='incomplete' AND NOT EXISTS(SELECT 1 FROM active_issues ix WHERE ix.inspection_id=n.id) THEN 'incomplete'
+            WHEN EXISTS(SELECT 1 FROM active_issues x WHERE x.inspection_id=n.id AND x.status='pending') THEN 'pending'
+            WHEN EXISTS(SELECT 1 FROM active_issues x WHERE x.inspection_id=n.id AND x.status='feedback') THEN 'feedback'
+            ELSE 'closed'
+        END
+        """;
+    private const string InspectionSelect = $"""
         SELECT n.id,n.point_id,n.point_name,n.community_id,n.community_name,n.community_title,n.type_id,n.type_name,
         n.address,n.contact,n.phone,n.inspection_date,n.inspector,n.result,n.notes,n.notice_number,
         (SELECT COUNT(*) FROM active_issues x WHERE x.inspection_id=n.id),
         (SELECT COUNT(*) FROM active_issues x WHERE x.inspection_id=n.id AND x.status<>'closed'),
-        CASE WHEN n.result='normal' THEN 'none' WHEN n.result='issues' AND NOT EXISTS(SELECT 1 FROM active_issues ax WHERE ax.inspection_id=n.id) THEN 'voided' WHEN n.result='incomplete' AND NOT EXISTS(SELECT 1 FROM active_issues ix WHERE ix.inspection_id=n.id) THEN 'incomplete'
-             WHEN EXISTS(SELECT 1 FROM active_issues x WHERE x.inspection_id=n.id AND x.status='pending') THEN 'pending'
-             WHEN EXISTS(SELECT 1 FROM active_issues x WHERE x.inspection_id=n.id AND x.status='feedback') THEN 'feedback' ELSE 'closed' END,
+        {InspectionRectifySql},
         (SELECT COUNT(*) FROM active_issues x WHERE x.inspection_id=n.id AND x.status='closed'),
         (SELECT COUNT(*) FROM active_issues x WHERE x.inspection_id=n.id AND x.status<>'closed' AND x.deadline<$today),
         (SELECT MIN(x.deadline) FROM active_issues x WHERE x.inspection_id=n.id AND x.status<>'closed'),
@@ -28,16 +36,14 @@ public sealed partial class Store
     private const string InspectionWhere = $"""
         WHERE ($point='' OR n.point_id=$point) AND {InspectionGridFilter}
         AND ($from='' OR n.inspection_date>=$from) AND ($to='' OR n.inspection_date<=$to)
-        AND ($q='' OR n.point_name LIKE $like OR n.notice_number LIKE $like OR n.inspector LIKE $like)
+        AND ($q='' OR n.point_name LIKE $like OR n.notice_number LIKE $like OR n.inspector LIKE $like OR n.use_name LIKE $like)
         AND ($type='' OR n.type_id=$type) AND ($temporary=0 OR pt.temporary=1)
         AND (($overdue=0 AND $soon=0 AND $awaiting=0 AND $open=0) OR EXISTS(
             SELECT 1 FROM active_issues x WHERE x.inspection_id=n.id
             AND ($overdue=0 OR (x.status<>'closed' AND x.deadline<$today))
             AND ($soon=0 OR (x.status<>'closed' AND x.deadline>=$today AND x.deadline<=$through))
             AND ($awaiting=0 OR x.status='feedback') AND ($open=0 OR x.status<>'closed')))
-        AND ($rectify='' OR $rectify=CASE WHEN n.result='normal' THEN 'none' WHEN n.result='issues' AND NOT EXISTS(SELECT 1 FROM active_issues ax WHERE ax.inspection_id=n.id) THEN 'voided' WHEN n.result='incomplete' AND NOT EXISTS(SELECT 1 FROM active_issues ix WHERE ix.inspection_id=n.id) THEN 'incomplete'
-             WHEN EXISTS(SELECT 1 FROM active_issues x WHERE x.inspection_id=n.id AND x.status='pending') THEN 'pending'
-             WHEN EXISTS(SELECT 1 FROM active_issues x WHERE x.inspection_id=n.id AND x.status='feedback') THEN 'feedback' ELSE 'closed' END)
+        AND ($rectify='' OR $rectify={InspectionRectifySql})
         """;
 
     private static InspectionDto ReadInspection(SqliteDataReader row) => new(row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3),
@@ -122,9 +128,17 @@ public sealed partial class Store
         lock (_gate)
         {
             var parameters = InspectionParameters(query with { Rectify = null });
-            var items = ReadInspectionList(InspectionWhere, parameters);
-            return new(items.Length, items.Count(item => item.RectifyStatus == "none"), items.Count(item => item.RectifyStatus == "pending"),
-                items.Count(item => item.RectifyStatus == "feedback"), items.Count(item => item.RectifyStatus == "closed"), CountMatchingIssues(parameters));
+            using var command = Command($"""
+                SELECT {InspectionRectifySql} AS state,COUNT(*)
+                FROM active_inspections n JOIN points pt ON pt.id=n.point_id
+                {InspectionWhere}
+                GROUP BY state
+                """, null, [.. parameters, ("$today", Today)]);
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            using (var rows = command.ExecuteReader())
+                while (rows.Read()) counts.Add(rows.GetString(0), rows.GetInt32(1));
+            return new(counts.Values.Sum(), counts.GetValueOrDefault("none"), counts.GetValueOrDefault("pending"),
+                counts.GetValueOrDefault("feedback"), counts.GetValueOrDefault("closed"), CountMatchingIssues(parameters));
         }
     }
 
