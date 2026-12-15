@@ -90,24 +90,7 @@ const sitePhotos = computed(
 const issueDetails = computed(
   () => new Map(detail.value?.issueDetails?.map((item) => [item.issue.id, item]) ?? []),
 )
-const exportItems = computed(() => [
-  {
-    label: '导出检查记录单',
-    onSelect: () => {
-      void exportRecord('record')
-    },
-  },
-  ...(allClosed.value
-    ? [
-        {
-          label: '导出整改记录单',
-          onSelect: () => {
-            void exportRecord('rectification')
-          },
-        },
-      ]
-    : []),
-])
+const checklistLabels: Record<string, string> = { normal: '正常', issues: '有问题', na: '不适用', unchecked: '未检查' }
 async function exportRecord(kind: string) {
   try {
     await downloadWord(`/api/inspections/${id.value}/export/${kind}`, '检查导出.docx')
@@ -115,20 +98,6 @@ async function exportRecord(kind: string) {
     toast.add({ title: errorMessage(value), color: 'error', duration: 0 })
   }
 }
-const moreItems = computed(() => [
-  { label: '编辑检查信息', onSelect: openEdit },
-  ...(detail.value?.inspection.pointTemporary
-    ? [
-        {
-          label: '转为常态场所',
-          onSelect: () => {
-            promoteOpen.value = true
-          },
-        },
-      ]
-    : []),
-  { label: '删除检查记录', color: 'error' as const, onSelect: () => { deleteError.value = ''; deleteOpen.value = true } },
-])
 useHead({
   title: computed(() => `${detail.value?.inspection.pointName || '检查详情'} · 社区管理`),
 })
@@ -146,18 +115,23 @@ async function revealIssue() {
   await nextTick()
   document.getElementById(`issue-${issue}`)?.scrollIntoView({ block: 'start', behavior: 'auto' })
 }
+let loadNumber = 0
 async function load() {
   if (!id.value) return
+  const number = ++loadNumber
   loading.value = true
   error.value = ''
   try {
-    assign(await $fetch<InspectionDetailDto>(`/api/inspections/${id.value}`))
+    const value = await $fetch<InspectionDetailDto>(`/api/inspections/${id.value}`)
+    if (number === loadNumber) assign(value)
   } catch (value) {
-    error.value = errorMessage(value)
+    if (number === loadNumber) error.value = errorMessage(value)
   } finally {
-    loading.value = false
-    await nextTick()
-    void revealIssue()
+    if (number === loadNumber) {
+      loading.value = false
+      await nextTick()
+      void revealIssue()
+    }
   }
 }
 function openBatch(mode: 'feedback' | 'review', issue = '') {
@@ -298,90 +272,61 @@ onBeforeUnmount(() => {
   overlayForm.value = false
   window.removeEventListener('beforeunload', beforeUnload)
 })
-watch(id, load, { immediate: true })
+watch(id, () => {
+  detail.value = null
+  deleteOpen.value = false
+  void load()
+}, { immediate: true })
 watch(() => route.query.issue, revealIssue)
 </script>
 <template>
   <div class="page-stack">
-    <PageHeader :title="detail?.inspection.pointName || '检查详情'" :back="back"
-      ><template #badge
-        ><StatusBadge v-if="detail?.inspection.pointTemporary" tone="outline"
-          >临时</StatusBadge
-        ></template
-      ><template v-if="detail" #actions
-        ><div class="hidden items-center gap-2 md:flex">
-          <UButton
-            @click="exportRecord('record')"
-            label="导出检查记录单"
-            color="neutral"
-            variant="outline"
-            data-testid="export-record"
-          /><UButton
-            v-if="allClosed"
-            @click="exportRecord('rectification')"
-            label="导出整改记录单"
-            color="neutral"
-            variant="outline"
-            data-testid="export-rectification"
-          />
-        </div>
-        <UDropdownMenu :items="exportItems"
-          ><UButton
-            label="导出"
-            trailing-icon="i-lucide-chevron-down"
-            color="neutral"
-            variant="outline"
-            class="mobile-only" /></UDropdownMenu
-        ><UDropdownMenu :items="moreItems"
-          ><UButton
-            icon="i-lucide-ellipsis"
-            color="neutral"
-            variant="ghost"
-            aria-label="更多" /></UDropdownMenu></template
-    ></PageHeader>
-    <PageState :loading="loading" :error="error" @retry="load"
-      ><template v-if="detail">
-        <p class="page-meta">
-          {{ detail.inspection.date }} · <NameTags :value="detail.inspection.inspector" /> ·
-          {{ detail.inspection.communityName }}
-        </p>
-        <div class="flex flex-wrap items-center gap-2">
-          <StatusBadge :tone="rectifyTone(detail.inspection.rectifyStatus)">{{
-            rectifyLabel(detail.inspection)
-          }}</StatusBadge
-          ><span v-if="detail.issues.length" class="text-xs text-muted"
-            >已闭环 {{ detail.inspection.closedCount }}/{{ detail.inspection.issueCount }}</span
-          ><StatusBadge v-if="detail.inspection.overdueCount" tone="danger"
-            >逾期 {{ overdueDays(detail.inspection.nearestDeadline) }} 天</StatusBadge
-          >
-        </div>
+    <PageHeader :title="detail?.inspection.pointName || '检查详情'" :back="back" centered>
+      <template v-if="detail && !loading" #actions>
+        <ArchiveAction compact kind="inspection" :record-id="id"
+          :revision="detail.inspection.revision" :voided="detail.inspection.voided" @saved="load" />
+        <DetailAction label="删除检查记录" icon="i-lucide-trash-2" color="error"
+          @click="deleteError = ''; deleteOpen = true" />
+      </template>
+    </PageHeader>
+    <PageState :loading="loading" :error="error" @retry="load">
+      <template v-if="detail">
+        <UAlert v-if="detail.inspection.voided" title="检查已作废" :description="detail.inspection.voidReason" color="warning" />
+        <RecordTags kind="inspection" :record-id="id" :readonly="detail.inspection.voided">
+          <div class="flex flex-wrap items-center gap-2">
+            <UIcon name="i-lucide-map-pin" class="shrink-0 text-muted" />
+            <NuxtLink :to="relatedPlace(detail.inspection.pointId, back, route.fullPath)" class="text-primary break-all">
+              {{ detail.inspection.pointName }}
+            </NuxtLink>
+            <StatusBadge v-if="detail.inspection.pointTemporary" tone="outline">临时</StatusBadge>
+            <span v-if="detail.inspection.useName">{{ detail.inspection.useName }}</span>
+            <UButton v-if="detail.inspection.pointTemporary && !detail.inspection.voided"
+              label="转为常态场所" variant="link" data-testid="promote-point" @click="promoteOpen = true" />
+          </div>
+        </RecordTags>
         <section class="panel">
           <div class="panel-head">
             <h2 class="section-title">基本信息</h2>
-            <UButton
-              v-if="detail.inspection.pointTemporary"
-              label="转为常态场所"
-              variant="link"
-              data-testid="promote-point"
-              @click="promoteOpen = true"
-            />
+            <UButton v-if="!detail.inspection.voided" label="编辑信息" icon="i-lucide-pencil" variant="link" @click="openEdit" />
           </div>
           <dl class="detail-grid panel-body">
-            <div v-if="detail.inspection.inspectionTypeName"><dt>检查类型</dt><dd>{{ detail.inspection.inspectionTypeName }}</dd></div>
-            <ExtraFieldDetails :fields="extraFields" :values="detail.inspection.extraValues" />
-            <div v-if="detail.inspection.useName"><dt>经营使用</dt><dd>{{ detail.inspection.useName }}</dd></div>
-            <div v-if="detail.inspection.result === 'incomplete'" class="detail-wide"><dt>未完成原因</dt><dd>{{ detail.inspection.incompleteReason }}</dd></div>
-            <div v-if="detail.inspection.createdAt"><dt>登记时间</dt><dd>{{ new Date(detail.inspection.createdAt).toLocaleString() }}</dd></div>
-            <div>
-              <dt>场所</dt>
-              <dd>
-                <NuxtLink
-                  :to="relatedPlace(detail.inspection.pointId, back, route.fullPath)"
-                  class="inline-flex items-center text-primary"
-                  >{{ detail.inspection.pointName }}</NuxtLink
-                >
+            <div class="detail-wide">
+              <dt>检查结果</dt>
+              <dd class="flex flex-wrap items-center gap-2">
+                <StatusBadge :tone="rectifyTone(detail.inspection.rectifyStatus)">{{ rectifyLabel(detail.inspection) }}</StatusBadge>
+                <span v-if="detail.inspection.issueCount" class="text-xs text-muted">
+                  已闭环 {{ detail.inspection.closedCount }}/{{ detail.inspection.issueCount }}
+                </span>
+                <StatusBadge v-if="detail.inspection.overdueCount" tone="danger">
+                  逾期 {{ overdueDays(detail.inspection.nearestDeadline) }} 天
+                </StatusBadge>
               </dd>
             </div>
+            <div v-if="detail.inspection.noticeNumber"><dt>通知书编号</dt><dd>{{ detail.inspection.noticeNumber }}</dd></div>
+            <div v-if="detail.inspection.inspectionTypeName"><dt>检查类型</dt><dd>{{ detail.inspection.inspectionTypeName }}</dd></div>
+            <ExtraFieldDetails :fields="extraFields" :values="detail.inspection.extraValues" />
+            <div v-if="detail.inspection.result === 'incomplete'" class="detail-wide"><dt>未完成原因</dt><dd>{{ detail.inspection.incompleteReason }}</dd></div>
+            <div v-if="detail.inspection.createdAt"><dt>登记时间</dt><dd>{{ new Date(detail.inspection.createdAt).toLocaleString() }}</dd></div>
             <div>
               <dt>社区</dt>
               <dd>{{ detail.inspection.communityName }}</dd>
@@ -425,8 +370,23 @@ watch(() => route.query.issue, revealIssue)
               <dt>检查人</dt>
               <dd><NameTags :value="detail.inspection.inspector" /></dd>
             </div>
-
           </dl>
+          <div class="flex flex-wrap gap-2 px-3 pb-3">
+            <UButton label="导出检查记录单" icon="i-lucide-file-down" color="neutral" variant="outline"
+              data-testid="export-record" @click="exportRecord('record')" />
+            <UButton v-if="allClosed && !detail.inspection.voided" label="导出整改记录单" icon="i-lucide-file-down"
+              color="neutral" variant="outline" data-testid="export-rectification" @click="exportRecord('rectification')" />
+          </div>
+        </section>
+        <section v-if="detail.inspection.checklist?.length" class="panel">
+          <div class="panel-head"><h2 class="section-title">检查清单</h2></div>
+          <div v-for="(item, index) in detail.inspection.checklist" :key="index" class="list-row">
+            <div class="row-body">
+              <p class="font-medium">{{ item.name }}</p>
+              <p v-if="item.notes" class="row-secondary whitespace-pre-wrap">{{ item.notes }}</p>
+            </div>
+            <span :class="item.result === 'issues' ? 'text-error' : 'text-muted'">{{ checklistLabels[item.result] ?? item.result }}</span>
+          </div>
         </section>
         <section class="panel">
           <div class="panel-head">
@@ -438,7 +398,7 @@ watch(() => route.query.issue, revealIssue)
         <section v-if="detail.issues.length" class="panel">
           <div class="panel-head">
             <h2 class="section-title">问题与整改</h2>
-            <div class="flex gap-1">
+            <div v-if="!detail.inspection.voided" class="flex gap-1">
               <UButton
                 label="记录反馈"
                 color="neutral"
@@ -481,7 +441,8 @@ watch(() => route.query.issue, revealIssue)
                     · 逾期 {{ overdueDays(issue.deadline) }} 天</span
                   ></span
                 ></span
-              ><StatusBadge :tone="statusColor(issue.status)">{{
+              ><StatusBadge v-if="issue.voided" tone="neutral">已作废</StatusBadge>
+              <StatusBadge v-else :tone="statusColor(issue.status)">{{
                 statusLabel(issue.status)
               }}</StatusBadge>
             </button>
@@ -503,7 +464,8 @@ watch(() => route.query.issue, revealIssue)
               <IssuePhotoGroups :photos="issueDetails.get(issue.id)?.photos ?? []" />
               <UAlert v-if="issue.voided" title="已作废" :description="issue.voidReason" color="warning" />
               <ArchiveAction v-if="!detail.inspection.voided" kind="issue" :record-id="issue.id" :revision="issue.revision" :voided="issue.voided" @saved="load" />
-              <IssueProgress :issue="issue" @saved="load" />
+              <RecordTags kind="issue" :record-id="issue.id" :readonly="detail.inspection.voided || issue.voided" />
+              <IssueProgress :issue="issue" :readonly="detail.inspection.voided" @saved="load" />
               <UCollapsible v-model:open="historyOpen[issue.id]"
                 ><UButton
                   label="办理记录"
@@ -533,7 +495,7 @@ watch(() => route.query.issue, revealIssue)
                   <p v-else class="text-xs text-muted">暂无办理记录</p></template
                 ></UCollapsible
               >
-              <div class="flex flex-wrap gap-2">
+              <div v-if="!detail.inspection.voided" class="flex flex-wrap gap-2">
                 <UButton
                   v-if="!issue.voided && issue.status === 'pending'"
                   label="记录反馈"
