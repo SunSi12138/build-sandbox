@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { inspectionDraftConflicts, inspectionPlanId } from '~/utils/inspectionDraft'
+import { inspectionDraftConflicts, inspectionPlanId, inspectionItemKey, reusableIssueForm } from '~/utils/inspectionDraft'
 import type { CommunityRecord, GeoShape, InspectionScopeValue } from '~/types/community'
 import type { InspectionCreateRequest, InspectionDetailDto, InspectionResult, PageDto, PhotoUploadDto, PointDetailDto, PointDto } from '~/types/api'
 import { errorMessage, queryText, todayLocal, parseCoordinates } from '~/utils/format'
 
 interface IssueDraft {
   key: number
+  itemKey?: string
   description: string
   requirement: string
   deadline: string
@@ -164,7 +165,7 @@ function loadLocalDraft() {
       result: value.result === 'issues' ? 'issues' : value.result === 'incomplete' ? 'incomplete' : 'normal', notes: text('notes'), noticeNumber: text('noticeNumber'),
       photos: readPhotoList(value.photos),
       issues: issues.filter(issue => issue && typeof issue === 'object').slice(0, 50).map((issue: Record<string, unknown>) => ({
-        key: nextIssueKey++, description: typeof issue.description === 'string' ? issue.description : '',
+        key: nextIssueKey++, itemKey: typeof issue.itemKey === 'string' ? issue.itemKey : '', description: typeof issue.description === 'string' ? issue.description : '',
         requirement: typeof issue.requirement === 'string' ? issue.requirement : '', deadline: typeof issue.deadline === 'string' ? issue.deadline : '',
         responsibleUnit: typeof issue.responsibleUnit === 'string' ? issue.responsibleUnit : '', photos: readPhotoList(issue.photos),
       })),
@@ -355,12 +356,38 @@ function defaultDeadline() {
 }
 
 function addIssue() {
-  if (draft.issues.length >= 50) return
+  if (draft.issues.length >= 50) {
+    toast.add({ title: '每次检查最多登记 50 条问题', color: 'warning' })
+    return
+  }
   draft.issues.push({ key: nextIssueKey++, description: '', requirement: '', deadline: defaultDeadline(), responsibleUnit: selectedCommunity.value, photos: [] })
+  return draft.issues.at(-1)
+}
+
+function registerItemIssue(index: number, additional: boolean) {
+  const item = draft.scope.checklist[index]
+  if (!item || formDisabled.value) return
+  const key = inspectionItemKey(draft.scope.inspectionTypeId, index, item.name)
+  const issue = reusableIssueForm(draft.issues, key, additional) ?? addIssue()
+  if (!issue) return
+  if (!issue.itemKey) {
+    issue.itemKey = key
+    issue.description = [item.name, item.notes.trim()].filter(Boolean).join('：').slice(0, 8000)
+  }
+  if (draft.result === 'normal') draft.result = 'issues'
+  void nextTick(() => {
+    const form = document.getElementById(`inspection-issue-${issue.key}`)
+    form?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    form?.querySelector('textarea')?.focus({ preventScroll: true })
+  })
 }
 
 function chooseResult(result: InspectionResult) {
   if (formDisabled.value || uploadsBusy.value || result === draft.result) return
+  if (result === 'normal' && draft.scope.checklist.some(item => item.result === 'issues')) {
+    toast.add({ title: '请先核对标为“有问题”的检查项', color: 'warning' })
+    return
+  }
   if (result === 'normal' && draft.issues.length) { destructiveAction.value = 'normal'; destructiveOpen.value = true; return }
   draft.result = result
   if (result === 'issues' && draft.issues.length === 0) addIssue()
@@ -521,11 +548,11 @@ const moreActions = computed(() => [{label:'打开草稿箱',to:'/drafts'}, {lab
               <ExtraFieldValues v-model="draft.newPoint.extraValues" v-model:photo-ids="draft.newPoint.photoIds" :fields="temporaryFields" phase="point" :disabled="formDisabled" @busy="temporaryPhotoBusy=$event" @failed="temporaryPhotoFailed=$event" /><UFormField name="newPoint.address" label="详细地址" required class="field-full"><UInput v-model="draft.newPoint.address" :maxlength="1000" class="w-full"  :disabled="formDisabled" /></UFormField><UFormField name="newPoint.contact" label="联系人"><NameTagsInput v-model="draft.newPoint.contact" :maxlength="100" class="w-full"  :disabled="formDisabled" /></UFormField><UFormField name="newPoint.phone" label="电话"><UInput v-model="draft.newPoint.phone" type="tel" :maxlength="100" class="w-full"  :disabled="formDisabled" /></UFormField><UFormField name="newPoint.coordinates" label="位置" required class="field-full"><LocationPicker v-model="draft.tempShape" :disabled="formDisabled" @picked="shape => { draft.newPoint.coordinates = shape.coordinates[0]!.join(',') }" /><details class="mt-2"><summary class="cursor-pointer text-sm text-muted">填写或导入经纬度</summary><UInput v-model="draft.newPoint.coordinates" aria-label="经纬度" placeholder="经度,纬度" class="w-full mt-2" :disabled="formDisabled" @update:model-value="draft.tempShape = null" /><CoordinateConverter v-model="draft.newPoint.coordinates" :disabled="formDisabled" @converted="shape=>{draft.tempShape=shape}" /></details></UFormField>
             </div>
           </section>
-          <InspectionScope v-model="draft.scope" @invalid-use="scopeInvalid=$event" :point-id="draft.pointMode === 'regular' ? draft.pointId : ''" :disabled="formDisabled" @busy="scopePhotosBusy=$event" @failed="scopePhotosFailed=$event" />
+          <InspectionScope v-model="draft.scope" @register-issue="registerItemIssue" @invalid-use="scopeInvalid=$event" :point-id="draft.pointMode === 'regular' ? draft.pointId : ''" :disabled="formDisabled" @busy="scopePhotosBusy=$event" @failed="scopePhotosFailed=$event" />
           <section class="form-section"><h2>检查信息</h2><div class="field-grid"><UFormField name="date" label="检查日期" required><UInput v-model="draft.date" type="date" :max="today" class="w-full" :disabled="formDisabled" data-testid="inspection-date" /></UFormField><UFormField name="inspector" label="检查人" required><NameTagsInput v-model="draft.inspector" :maxlength="100" class="w-full" :disabled="formDisabled" data-testid="inspection-inspector" /></UFormField></div></section>
           <section class="form-section"><h2>检查结果</h2><UFormField name="result"><div class="chip-row"><UButton type="button" color="neutral" variant="ghost" class="filter-chip" :aria-pressed="draft.result === 'normal'" :disabled="formDisabled || uploadsBusy" data-testid="inspection-result-normal" @click="chooseResult('normal')">未发现问题</UButton><UButton type="button" color="neutral" variant="ghost" class="filter-chip" :aria-pressed="draft.result === 'issues'" :disabled="formDisabled || uploadsBusy" data-testid="inspection-result-issues" @click="chooseResult('issues')">发现问题</UButton><UButton type="button" color="neutral" variant="ghost" class="filter-chip" :aria-pressed="draft.result === 'incomplete'" :disabled="formDisabled || uploadsBusy" @click="chooseResult('incomplete')">未完成检查</UButton></div></UFormField>
             <UFormField v-if="draft.result === 'incomplete'" label="未完成原因" required class="mt-3"><UInput v-model="draft.scope.incompleteReason" placeholder="例如：关门、无法进入" class="w-full" /></UFormField>
-            <template v-if="draft.result !== 'normal'"><div v-for="(issue, index) in draft.issues" :key="issue.key" class="problem-form"><div class="mb-2 flex items-center justify-between"><h3 class="text-sm font-semibold">问题 {{ index + 1 }}</h3><UButton type="button" label="移除" color="error" variant="link" :disabled="formDisabled || uploadsBusy" @click="issueToRemove = issue.key; destructiveAction = 'issue'; destructiveOpen = true" /></div><div class="field-grid"><UFormField :name="`issues.${index}.description`" label="问题描述" required class="field-full"><UTextarea v-model="issue.description" data-testid="inspection-issue-description" :rows="3" :maxlength="8000" autoresize class="w-full" :disabled="formDisabled" /></UFormField><UFormField :name="`issues.${index}.requirement`" label="整改要求" class="field-full"><UTextarea v-model="issue.requirement" :rows="2" :maxlength="8000" autoresize class="w-full" :disabled="formDisabled" /></UFormField><UFormField :name="`issues.${index}.deadline`" label="整改期限" class="field-full"><template #label><span class="deadline-label">整改期限<span class="text-error">*</span></span></template><UInput v-model="issue.deadline" type="date" data-testid="inspection-issue-deadline" class="w-full" :disabled="formDisabled" /></UFormField><UFormField :name="`issues.${index}.responsibleUnit`" label="责任单位"><NameTagsInput v-model="issue.responsibleUnit" :maxlength="200" class="w-full" :disabled="formDisabled" /></UFormField><UFormField label="问题照片" class="field-full"><PhotoUploader deferred-removal v-model="issue.photos" phase="site" :quality="bootstrap?.settings.jpegQuality" :disabled="formDisabled" @busy="issuePhotosBusy[issue.key] = $event" @failed="issuePhotosFailed[issue.key] = $event" /></UFormField></div></div><UButton type="button" label="添加问题" icon="i-lucide-plus" variant="outline" class="mt-3" :disabled="formDisabled || draft.issues.length >= 50" @click="addIssue" /></template>
+            <template v-if="draft.result !== 'normal'"><div v-for="(issue, index) in draft.issues" :key="issue.key" :id="`inspection-issue-${issue.key}`" class="problem-form"><div class="mb-2 flex items-center justify-between"><h3 class="text-sm font-semibold">问题 {{ index + 1 }}</h3><UButton type="button" label="移除" color="error" variant="link" :disabled="formDisabled || uploadsBusy" @click="issueToRemove = issue.key; destructiveAction = 'issue'; destructiveOpen = true" /></div><div class="field-grid"><UFormField :name="`issues.${index}.description`" label="问题描述" required class="field-full"><UTextarea v-model="issue.description" data-testid="inspection-issue-description" :rows="3" :maxlength="8000" autoresize class="w-full" :disabled="formDisabled" /></UFormField><UFormField :name="`issues.${index}.requirement`" label="整改要求" class="field-full"><UTextarea v-model="issue.requirement" :rows="2" :maxlength="8000" autoresize class="w-full" :disabled="formDisabled" /></UFormField><UFormField :name="`issues.${index}.deadline`" label="整改期限" class="field-full"><template #label><span class="deadline-label">整改期限<span class="text-error">*</span></span></template><UInput v-model="issue.deadline" type="date" data-testid="inspection-issue-deadline" class="w-full" :disabled="formDisabled" /></UFormField><UFormField :name="`issues.${index}.responsibleUnit`" label="责任单位"><NameTagsInput v-model="issue.responsibleUnit" :maxlength="200" class="w-full" :disabled="formDisabled" /></UFormField><UFormField label="问题照片" class="field-full"><PhotoUploader deferred-removal v-model="issue.photos" phase="site" :quality="bootstrap?.settings.jpegQuality" :disabled="formDisabled" @busy="issuePhotosBusy[issue.key] = $event" @failed="issuePhotosFailed[issue.key] = $event" /></UFormField></div></div><UButton type="button" label="添加问题" icon="i-lucide-plus" variant="outline" class="mt-3" :disabled="formDisabled || draft.issues.length >= 50" @click="addIssue()" /></template>
           </section>
           <section class="form-section"><h2>现场照片</h2><PhotoUploader deferred-removal v-model="draft.photos" phase="site" :quality="bootstrap?.settings.jpegQuality" :disabled="formDisabled" @busy="overallPhotosBusy = $event" @failed="overallPhotosFailed = $event" /></section>
           <section class="form-section"><UFormField name="notes" label="备注"><UTextarea v-model="draft.notes" :rows="3" :maxlength="8000" autoresize class="w-full" :disabled="formDisabled" /></UFormField></section>

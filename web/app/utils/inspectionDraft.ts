@@ -26,3 +26,21 @@ export function inspectionDraftConflicts(draft: DraftScope, entry: InspectionEnt
   if (entry.planId && draft.planId !== entry.planId) differences.push('检查计划')
   return differences
 }
+
+// Include the index because checklists may contain repeated labels.
+export function inspectionItemKey(typeId: string, index: number, name: string) {
+  return JSON.stringify([typeId, index, name])
+}
+
+interface IssueForm {
+  itemKey?: string
+  description: string
+  requirement: string
+  photos: unknown[]
+}
+
+export function reusableIssueForm<T extends IssueForm>(issues: T[], itemKey: string, additional: boolean) {
+  if (additional) return
+  return issues.find(issue => issue.itemKey === itemKey)
+    ?? issues.find(issue => !issue.itemKey && !issue.description.trim() && !issue.requirement.trim() && !issue.photos.length)
+}
