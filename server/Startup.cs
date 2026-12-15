@@ -137,7 +137,7 @@ internal static class Startup
             listening.Applied(initial.Addresses, initial.Warning);
             await using var announcement = new InstanceAnnouncement(() => listening.CurrentLocalUrl);
             PrintAddresses(listening);
-            Console.WriteLine($"数据库：{store.DataDir}\n照片：{store.PhotosDir}\n备份：{store.BackupDir}\n临时文件：{store.TemporaryDir}\n按 Ctrl+C 正常关闭。\n");
+            Console.WriteLine($"数据库：{store.DataDir}\n照片：{store.PhotosDir}\n备份：{store.BackupDir}\n地图根目录：{Path.Combine(baseDirectory, "tiles")}\n临时文件：{store.TemporaryDir}\n按 Ctrl+C 正常关闭。\n");
             if (!options.NoBrowser) OpenBrowser(listening.CurrentLocalUrl);
             while (await listening.Changes.WaitToReadAsync(shutdown.Token))
             {

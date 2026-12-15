@@ -61,6 +61,9 @@ def package(output, app=None, tiles=None):
         for name, path in files.items():
             archive.write(path, "CommunityGIS/" + name)
         if app is not None:
+            # Create the default drop locations without copying any local tiles.
+            for folder in ("satellite", "labels"):
+                archive.writestr(f"CommunityGIS/tiles/{folder}/", b"")
             archive.writestr("CommunityGIS/appsettings.json", '{"port":5180,"listen":["127.0.0.1"]}')
             if exe.endswith(".exe"):
                 archive.writestr("CommunityGIS/启动社区管理.cmd", '@echo off\r\ncd /d "%~dp0"\r\nCommunityGIS.exe\r\nif errorlevel 1 pause\r\n')

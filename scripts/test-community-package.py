@@ -26,7 +26,8 @@ class Packaging(unittest.TestCase):
         package(self.zip, app=self.app)
         with zipfile.ZipFile(self.zip) as archive:
             self.assertEqual(set(archive.namelist()), {"CommunityGIS/" + name for name in
-                ("wwwroot/index.html", "CommunityGIS.exe", "开始使用.txt", "启动社区管理.cmd", "appsettings.json")})
+                ("wwwroot/index.html", "CommunityGIS.exe", "开始使用.txt", "启动社区管理.cmd", "appsettings.json",
+                 "tiles/satellite/", "tiles/labels/")})
             self.assertIn(b"127.0.0.1", archive.read("CommunityGIS/appsettings.json"))
 
     def test_standalone_map_pack(self):

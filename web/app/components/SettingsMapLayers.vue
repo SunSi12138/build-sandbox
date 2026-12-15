@@ -32,6 +32,10 @@ onMounted(load)
 <template>
   <section class="space-y-4">
     <div class="section-heading"><h2 class="section-title">地图图层</h2><UButton label="添加图层" icon="i-lucide-plus" variant="outline" @click="edit()" /></div>
+    <p class="text-sm text-muted">
+      底图放在运行程序的电脑上，与程序同级的 <code>tiles</code> 目录里。
+      默认卫星图为 <code>tiles/satellite</code>，标注为 <code>tiles/labels</code>。程序启动窗口显示完整目录。
+    </p>
     <UAlert v-if="error && !editorOpen" :description="error" color="error" />
     <div class="group-list">
       <div v-for="layer in layers" :key="layer.id" class="list-row">
@@ -45,7 +49,7 @@ onMounted(load)
         <div class="field-grid">
           <UFormField label="图层名称" required><UInput v-model="draft.name" class="w-full" :disabled="busy" /></UFormField>
           <UFormField label="图层类型"><USelect v-model="draft.tileType" :items="[{label:'卫星/栅格图',value:'raster'},{label:'MVT / PBF',value:'mvt'}]" class="w-full" :disabled="busy" /></UFormField>
-          <UFormField label="本地缓存目录或 PMTiles 文件" class="field-full" required><UInput v-model="draft.folder" class="w-full" :disabled="busy" @update:model-value="draft.archive=null" /></UFormField>
+          <UFormField label="本地缓存目录或 PMTiles 文件" help="相对路径从 tiles 目录开始，直接填 satellite 或 city.pmtiles。也可以填运行程序的电脑上的绝对路径。" class="field-full" required><UInput v-model="draft.folder" class="w-full" :disabled="busy" @update:model-value="draft.archive=null" /></UFormField>
           <UFormField label="行号"><USelect v-model="draft.scheme" :items="[{label:'XYZ',value:'xyz'},{label:'TMS',value:'tms'}]" class="w-full" /></UFormField>
           <UFormField label="最小级别"><UInput v-model.number="draft.minZoom" type="number" min="0" max="22" class="w-full" /></UFormField>
           <UFormField label="最大级别"><UInput v-model.number="draft.maxZoom" type="number" min="0" max="22" class="w-full" /></UFormField>
