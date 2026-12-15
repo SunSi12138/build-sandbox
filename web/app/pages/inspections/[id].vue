@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { actionPhotos, photoContext } from '~/utils/photoPairs'
 import type { FormError } from '@nuxt/ui'
 import type {
   InspectionDetailDto,
@@ -296,6 +297,7 @@ function openActionEdit(issueId: string, action: IssueActionDto) {
   actionState.date = action.date
   actionState.notes = action.notes
   actionState.photos = action.photos.map(photo => ({
+    sitePhotoId: photo.sitePhotoId,
     id: photo.id, width: photo.width, height: photo.height,
   }))
   actionOriginalPhotoIds.value = action.photos.map(photo => photo.id)
@@ -320,7 +322,7 @@ async function saveAction() {
     const request: IssueActionUpdateRequest = {
       date: actionState.date,
       notes: actionState.notes.trim(),
-      photoIds: actionState.photos.map(photo => photo.id),
+      ...actionPhotos(actionState.photos),
     }
     const { issueId, action } = actionTarget.value
     await $fetch(`/api/issues/${issueId}/actions/${action.id}`, {
@@ -791,7 +793,8 @@ watch(() => route.query.issue, revealIssue)
               data-testid="action-edit-notes" :disabled="actionBusy" class="w-full" />
           </UFormField>
           <UFormField :label="actionTarget?.action.kind === 'review' ? '复查照片' : '整改后照片'">
-            <PhotoUploader v-model="actionState.photos"
+            <PairedPhotos v-if="detail && actionTarget" v-model="actionState.photos"
+              v-bind="photoContext(detail, actionTarget.issueId, actionTarget.action.id)"
               :phase="actionTarget?.action.kind === 'review' ? 'review' : 'after'"
               :quality="bootstrap?.settings.jpegQuality"
               :defer-delete-ids="actionOriginalPhotoIds"

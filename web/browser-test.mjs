@@ -500,10 +500,13 @@ try {
     await assertDialogInViewport(dialog, 'mobile-feedback')
     await dialog.getByTestId('batch-date').fill(bootstrap.today)
     await dialog.getByTestId('batch-notes-1').fill('社区已安排人员完成现场清理。')
-    await uploadIn(dialog.getByTestId('photo-file-input'), 'after.jpg', fixtureJpeg)
+    const pair = dialog.getByTestId('photo-pair').last()
+    const siteId = await pair.getAttribute('data-site-id')
+    await uploadIn(pair.getByTestId('photo-file-input'), 'after.jpg', fixtureJpeg)
     let response = page.waitForResponse(response => new URL(response.url()).pathname === `/api/inspections/${inspectionId}/feedback` && response.status() === 200)
     await dialog.getByTestId('batch-save').click(); await response; await waitForDialogsClosed()
     assert.equal((await api('/issues/' + issueId)).issue.status, 'feedback')
+    assert.equal((await api('/issues/' + issueId)).actions[0].photos[0].sitePhotoId, siteId)
     const timeline = page.locator('#issue-' + issueId).getByTestId('issue-timeline')
     await timeline.locator('[data-kind="feedback"]').waitFor()
     assert.deepEqual(await timeline.locator('.issue-timeline-entry').evaluateAll(nodes => nodes.map(node => node.dataset.kind)), ['site', 'feedback'])
@@ -514,7 +517,7 @@ try {
     const oldFeedbackPhoto = (await api('/issues/' + issueId)).actions[0].photos[0].id
     await actionDialog.getByRole('button', { name: '删除第 1 张照片', exact: true }).click()
     await page.getByRole('dialog', { name: '移除照片？', exact: true }).getByRole('button', { name: '移除', exact: true }).click()
-    const replacementFeedback = (await uploadIn(actionDialog.getByTestId('photo-file-input'), 'edited-feedback.jpg', fixtureJpeg)).photo.id
+    const replacementFeedback = (await uploadIn(actionDialog.getByTestId('photo-pair').last().getByTestId('photo-file-input'), 'edited-feedback.jpg', fixtureJpeg)).photo.id
     await actionDialog.getByTestId('action-edit-notes').fill('补充后的整改反馈内容')
     response = page.waitForResponse(response => /\/api\/issues\/[^/]+\/actions\/[^/]+$/.test(new URL(response.url()).pathname) && response.request().method() === 'PUT' && response.status() === 200)
     await actionDialog.getByTestId('action-edit-save').click(); await response; await waitForDialogsClosed()
@@ -568,7 +571,7 @@ try {
     await timeline.getByRole('button', { name: '编辑复查', exact: true }).click()
     actionDialog = page.getByRole('dialog', { name: '编辑复查', exact: true })
     await assertDialogInViewport(actionDialog, 'mobile-edit-review')
-    const addedReviewPhoto = (await uploadIn(actionDialog.getByTestId('photo-file-input'), 'edited-review.jpg', fixtureJpeg)).photo.id
+    const addedReviewPhoto = (await uploadIn(actionDialog.getByTestId('extra-photos').getByTestId('photo-file-input'), 'edited-review.jpg', fixtureJpeg)).photo.id
     await actionDialog.getByTestId('action-edit-notes').fill('补充复查结论')
     response = page.waitForResponse(response => /\/api\/issues\/[^/]+\/actions\/[^/]+$/.test(new URL(response.url()).pathname) && response.request().method() === 'PUT' && response.status() === 200)
     await actionDialog.getByTestId('action-edit-save').click(); await response; await waitForDialogsClosed()
@@ -680,7 +683,7 @@ try {
     const photos = []
     for (let index = 0; index < 2; index++) {
       await dialog.getByTestId(`batch-notes-${index + 1}`).fill(`第 ${index + 1} 项已完成整改。`)
-      photos.push((await uploadIn(dialog.getByTestId('photo-file-input').nth(index), `batch-${index + 1}.jpg`, fixtureJpeg)).photo.id)
+      photos.push((await uploadIn(dialog.getByTestId('extra-photos').nth(index).getByTestId('photo-file-input'), `batch-${index + 1}.jpg`, fixtureJpeg)).photo.id)
     }
     response = page.waitForResponse(response => new URL(response.url()).pathname === `/api/inspections/${closedInspectionId}/feedback` && response.status() === 200)
     await dialog.getByTestId('batch-save').click()
