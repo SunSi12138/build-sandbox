@@ -32,4 +32,15 @@ public sealed partial class Store
             return new(ids.Length);
         }
     }
+
+    public PointHistoryPage PointHistory(PointHistoryQuery query)
+    {
+        lock (_gate)
+        {
+            RequireOwner("point", query.PointId);
+            var issues = ListIssues(new(PointId: query.PointId, From: query.From, To: query.To,
+                Status: query.Status, Page: query.Page, PageSize: Math.Clamp(query.PageSize, 1, 30)));
+            return new(issues.Items.Select(i => GetIssueDetail(i.Id)).ToArray(), issues.Total, issues.Page, issues.PageSize);
+        }
+    }
 }

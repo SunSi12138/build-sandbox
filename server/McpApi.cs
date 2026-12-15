@@ -443,6 +443,9 @@ internal sealed class McpApi
         Add("batch_update_tags", "同类记录批量改标签。kind 为 point、inspection、activity 或 matter，ids 最多 100 项，operation 为 add、remove 或 replace。replace 配合空 tagIds 清空。整批提交。",
             a => Result(_store.UpdateTagsBatch(Body(a, Json.BatchTagsRequest)), Json.BatchTagsResult),
             required: ["body"], payload: Json.BatchTagsRequest, write: true, destructive: true);
+        Add("get_point_history", "按点位查询问题、反馈、复核、退回和各轮照片，按原排查日期筛选。query.pointId 必填，status 可用 pending、feedback、closed，pageSize 最大 30。",
+            a => Result(_store.PointHistory(Query(a, Json.PointHistoryQuery)), Json.PointHistoryPage),
+            required: ["query"], payload: Json.PointHistoryQuery, payloadName: "query");
         return tools.OrderBy(tool => tool.ProtocolTool.Name, StringComparer.Ordinal).ToArray();
     }
 }

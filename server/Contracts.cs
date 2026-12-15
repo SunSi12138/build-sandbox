@@ -132,3 +132,5 @@ public sealed record RecordRelationsRequest(string[]? TagIds = null, string[]? M
 
 public sealed record BatchTagsRequest(string Kind, string[] Ids, string Operation, string[] TagIds);
 public sealed record BatchTagsResult(int Updated);
+public sealed record PointHistoryQuery(string PointId, string? From = null, string? To = null, string? Status = null, int Page = 1, int PageSize = 10);
+public sealed record PointHistoryPage(IssueDetailDto[] Items, int Total, int Page, int PageSize);
