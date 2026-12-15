@@ -88,6 +88,7 @@ const summary = computed(() => {
             <dd class="font-medium tabular-nums">{{ value }}</dd>
           </div>
         </dl>
+        <MapSpatialActions v-if="selection.length" :places="selection" />
         <details v-if="selection.length">
           <summary class="cursor-pointer">已选 {{ selection.length }} 处</summary>
           <div class="max-h-44 overflow-auto">
