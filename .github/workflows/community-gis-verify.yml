@@ -83,7 +83,7 @@ jobs:
           if-no-files-found: error
 
   browser:
-    needs: [frontend, backend]
+    needs: [frontend, backend, native]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -96,19 +96,20 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/download-artifact@v8
         with:
-          dotnet-version: '10.0.x'
+          name: native-linux-x64
+          path: smoke
       - uses: actions/download-artifact@v8
         with:
           name: static-web
           path: smoke/wwwroot
-      - run: dotnet publish server/StreetEcoTool.csproj -c Release -p:PublishAot=false --no-self-contained -o smoke
+      - run: chmod +x smoke/CommunityGIS
       - working-directory: web
         run: |
           npm ci
           npx playwright install --with-deps chromium
-          dotnet ../smoke/CommunityGIS.dll --port 5199 --no-browser >../server.log 2>&1 &
+          ../smoke/CommunityGIS --port 5199 --no-browser >../server.log 2>&1 &
           pid=$!
           trap 'kill "$pid" || true; cat ../server.log' EXIT
           curl -fsS --retry 20 --retry-all-errors --retry-delay 1 "$BASE_URL/api/health"

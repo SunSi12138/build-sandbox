@@ -68,6 +68,13 @@ console.log('Creating historical inspections and checking submission idempotency
 const inspectionType = await api('/api/records/inspection-type', {
   name: '现场巡查', parentId: '', data: { items: ['通道畅通'], fields: [] },
 })
+const duplicates = await api('/api/points/nearby', { name: place.name, address: place.address })
+assert.equal(duplicates.items[0].id, place.id)
+const plan = await api('/api/records/plan', {
+  name: '沿街商户检查', parentId: '',
+  data: { inspector: '王某', from: boot.today, to: boot.today, typeId: inspectionType.id, pointIds: [place.id], notes: '' },
+})
+assert.equal((await api('/api/plans/progress')).length, 0)
 const common = { pointId: place.id, date: boot.today, inspector: '王某', inspectionTypeId: inspectionType.id }
 const input = {
   ...common, result: 'issues', useId: use.id, submissionKey: 'smoke-inspection',
@@ -82,6 +89,9 @@ const incomplete = await api('/api/inspections', {
   checklist: [{ name: '通道畅通', result: 'unchecked', notes: '' }],
 })
 assert.equal(incomplete.inspection.rectifyStatus, 'incomplete')
+
+const progress = await api('/api/plans/progress')
+assert.deepEqual(progress, [{ planId: plan.id, pointId: place.id, lastDate: boot.today }])
 
 const browser = await chromium.launch({ headless: true })
 const context = await browser.newContext({
@@ -225,6 +235,11 @@ try {
   ])
   await download.saveAs(path.join(output, '勾选导出.xlsx'))
   assert.ok((await fs.readFile(path.join(output, '勾选导出.xlsx'))).includes(Buffer.from('xl/workbook.xml')))
+  const other = await api('/api/communities', { name: '相邻网格', title: '相邻网格' })
+  const current = (await api('/api/map')).features.find(row => row.kind === 'point' && row.id === place.id)
+  await api('/api/points/batch-grid', { communityId: other.id, items: [{ id: place.id, revision: current.pointRevision }] })
+  assert.equal((await api('/api/points/' + place.id)).point.communityId, other.id)
+  assert.equal((await api('/api/inspections/' + id)).inspection.communityId, grid.id, 'Keep the historical inspection grid')
   assert.deepEqual(errors, [], 'Browser page errors')
   assert.deepEqual(external, [], 'The browser attempted to reach external services')
   const result = { api: 'passed', word: true, excel: true, compressedPhoto: true, sharedDraft: true, statistics: true,
