@@ -9,8 +9,16 @@ def exercise_catalog(call, tools, readonly, jpeg):
     seen = set()
     visible = {tool["name"] for tool in readonly}
     assert visible == {name for name, tool in tools.items() if tool["annotations"]["readOnlyHint"]}
+    def check_parameters(schema):
+        for name, field in schema.get("properties", {}).items():
+            assert field.get("description") and field["description"] != name, name
+            check_parameters(field)
+        if isinstance(schema.get("items"), dict):
+            check_parameters(schema["items"])
+
     for tool in tools.values():
         schema = tool["inputSchema"]
+        check_parameters(schema)
         assert schema["additionalProperties"] is False and tool["description"]
         for field in ("body", "query"):
             if field in schema["properties"]:
