@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { MapFeature } from '~/types/community'
+import { downloadWord } from '~/utils/wordDownload'
 import { errorMessage } from '~/utils/format'
 
 const props = defineProps<{ places: MapFeature[] }>()
@@ -18,6 +19,17 @@ async function arrange() {
   if (!props.places.length) return
   planSelection.value = props.places.map(item => item.id)
   await navigateTo({ path: '/plans', query: { from: 'map' } })
+}
+
+async function exportPlaces() {
+  if (busy.value || !props.places.length || props.places.length > 200) return
+  busy.value = true
+  try {
+    const ids = props.places.map(item => encodeURIComponent(item.id)).join(',')
+    await downloadWord(`/api/reports/places/xlsx?ids=${ids}&temporary=all`, '地图选区场所台账.xlsx')
+  } catch (e) {
+    toast.add({ title: '导出场所台账失败', description: errorMessage(e), color: 'error' })
+  } finally { busy.value = false }
 }
 
 function chooseGrid() {
@@ -48,6 +60,8 @@ async function move() {
   <div class="flex flex-wrap gap-2">
     <UButton label="安排检查" size="sm" :disabled="busy" @click="arrange" />
     <UButton label="调整网格" size="sm" variant="outline" :disabled="busy" @click="chooseGrid" />
+    <UButton label="导出台账" size="sm" color="neutral" variant="outline" :disabled="busy || places.length>200" @click="exportPlaces" />
+    <p v-if="places.length>200" class="text-xs text-muted">导出台账每次最多 200 处，请缩小选区或分批导出。</p>
     <UModal v-model:open="gridOpen" title="批量调整网格" :dismissible="!busy" :close="!busy">
       <template #body>
         <div class="space-y-3">
