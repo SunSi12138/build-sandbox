@@ -13,10 +13,25 @@ const campaignFields = computed(() => detail.value?.campaign.fieldSnapshot
   ?? bootstrap.value?.campaignTypes?.find(t => t.id === detail.value?.campaign.typeId)?.fields ?? [])
 onMounted(() => { void loadBootstrap() })
 useHead({ title: () => `${detail.value?.campaign.name ?? '整治详情'} · 社区管理` })
-const menu = computed(() => [[{ label: '编辑', icon: 'i-lucide-pencil', to: { path: '/campaigns/new', query: { edit: id.value, returnTo: back.value } } }, { label: '删除整治', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => { actionError.value = ''; deleteOpen.value = true } }]])
 const photoGroups = computed(() => [{ label: '整治前', photos: detail.value?.photos.filter(photo => photo.phase === 'before') ?? [] }, { label: '整治中', photos: detail.value?.photos.filter(photo => photo.phase === 'process') ?? [] }, { label: '整治后', photos: detail.value?.photos.filter(photo => photo.phase === 'after') ?? [] }])
-async function load() { loading.value = true; error.value = ''; try { detail.value = await $fetch<CampaignDetailDto>(`/api/campaigns/${id.value}`) } catch (value) { error.value = errorMessage(value) } finally { loading.value = false } }
+async function load() {
+  const recordId = id.value
+  loading.value = true
+  error.value = ''
+  detail.value = null
+  deleteOpen.value = false
+  actionError.value = ''
+  try {
+    const value = await $fetch<CampaignDetailDto>(`/api/campaigns/${recordId}`)
+    if (id.value === recordId) detail.value = value
+  } catch (value) {
+    if (id.value === recordId) error.value = errorMessage(value)
+  } finally {
+    if (id.value === recordId) loading.value = false
+  }
+}
 async function remove() {
+  if (deleting.value) return
   deleting.value = true; actionError.value = ''
   try { await $fetch(`/api/campaigns/${id.value}`, { method: 'DELETE', query: { confirm: true }, retry: 0 }); deleteOpen.value = false; toast.add({ title: '已删除', color: 'success', duration: 2000 }); await navigateTo(detail.value?.campaign.pointTemporary && back.value.startsWith('/points/') ? '/campaigns' : back.value) }
   catch (value) { actionError.value = errorMessage(value) }
@@ -31,10 +46,40 @@ async function exportRecord() {
 watch(id, load, { immediate: true })
 </script>
 <template>
-  <div class="page-stack"><PageHeader :title="detail?.campaign.name ?? '整治详情'" :back="back"><template v-if="detail" #actions><UButton color="neutral" variant="outline" :loading="downloading" data-testid="export-campaign-record" @click="exportRecord"><span class="desktop-only">导出整治记录单</span><span class="mobile-only">导出</span></UButton><UDropdownMenu :items="menu"><UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" aria-label="更多" data-testid="campaign-more" /></UDropdownMenu></template></PageHeader>
+  <div class="page-stack">
+    <PageHeader :title="detail?.campaign.name ?? '整治详情'" :back="back" centered>
+      <template v-if="detail" #actions>
+        <DetailAction label="导出整治记录单" icon="i-lucide-file-down" :loading="downloading"
+          data-testid="export-campaign-record" @click="exportRecord" />
+        <DetailAction label="删除整治" icon="i-lucide-trash-2" color="error"
+          data-testid="campaign-delete" @click="actionError = ''; deleteOpen = true" />
+      </template>
+    </PageHeader>
     <UAlert v-if="actionError && !deleteOpen" :description="actionError" color="error" variant="subtle" />
     <PageState :loading="loading" :error="error" @retry="load"><template v-if="detail">
-      <section class="panel"><div class="panel-head"><h2 class="section-title">基本信息</h2></div><div class="panel-body"><dl class="detail-grid"><div class="detail-wide"><dt>整治名称</dt><dd>{{ detail.campaign.name }}</dd></div><div><dt>场所</dt><dd><NuxtLink :to="relatedPlace(detail.campaign.pointId, back, route.fullPath)" class="text-primary">{{ detail.campaign.pointName }}</NuxtLink><StatusBadge v-if="detail.campaign.pointTemporary" tone="outline">临时</StatusBadge></dd></div><div><dt>整治类型</dt><dd>{{ detail.campaign.typeName }}</dd></div><div><dt>所属网格</dt><dd>{{ detail.campaign.communityName }}</dd></div><div class="detail-wide"><dt>整治地点</dt><dd>{{ detail.campaign.location }}</dd></div><div><dt>整治日期</dt><dd>{{ detail.campaign.date }}</dd></div><ExtraFieldDetails :fields="campaignFields" :values="detail.campaign.extraValues" /></dl></div></section>
+      <RecordTags kind="campaign" :record-id="id">
+        <div class="flex items-center gap-2">
+          <UIcon name="i-lucide-map-pin" class="shrink-0 text-muted" />
+          <NuxtLink :to="relatedPlace(detail.campaign.pointId, back, route.fullPath)" class="text-primary break-all">
+            {{ detail.campaign.pointName }}
+          </NuxtLink>
+          <StatusBadge v-if="detail.campaign.pointTemporary" tone="outline">临时</StatusBadge>
+        </div>
+      </RecordTags>
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="section-title">基本信息</h2>
+          <UButton :to="{ path: '/campaigns/new', query: { edit: id, returnTo: back } }"
+            icon="i-lucide-pencil" label="编辑信息" variant="link" />
+        </div>
+        <dl class="detail-grid panel-body">
+          <div><dt>整治类型</dt><dd>{{ detail.campaign.typeName }}</dd></div>
+          <div><dt>所属网格</dt><dd>{{ detail.campaign.communityName }}</dd></div>
+          <div class="detail-wide"><dt>整治地点</dt><dd>{{ detail.campaign.location }}</dd></div>
+          <div><dt>整治日期</dt><dd>{{ detail.campaign.date }}</dd></div>
+          <ExtraFieldDetails :fields="campaignFields" :values="detail.campaign.extraValues" />
+        </dl>
+      </section>
       <section class="panel"><div class="panel-head"><h2 class="section-title">整治内容</h2></div><p class="panel-body whitespace-pre-wrap">{{ detail.campaign.content }}</p></section>
       <section v-if="detail.campaign.outcome" class="panel"><div class="panel-head"><h2 class="section-title">整治成效</h2></div><p class="panel-body whitespace-pre-wrap">{{ detail.campaign.outcome }}</p></section>
       <section v-for="group in photoGroups" :key="group.label" class="panel"><div class="panel-head"><h2 class="section-title">{{ group.label }}照片</h2></div><div class="panel-body"><IssuePhotos :photos="group.photos" :label="group.label" /></div></section>
