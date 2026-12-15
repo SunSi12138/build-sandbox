@@ -150,6 +150,11 @@ public sealed partial class Store : IDisposable
             CREATE INDEX ix_photos_campaign ON photos(campaign_id);
             CREATE INDEX ix_campaigns_date ON campaigns(campaign_date,community_id,type_id);
             CREATE INDEX ix_campaigns_point_date ON campaigns(point_id,campaign_date);
+            CREATE TABLE place_attachments (
+                id TEXT PRIMARY KEY, point_id TEXT NOT NULL REFERENCES points(id) ON DELETE RESTRICT,
+                name TEXT NOT NULL, uploaded_at TEXT NOT NULL, content BLOB NOT NULL CHECK(length(content) BETWEEN 1 AND 10485760)
+            );
+            CREATE INDEX ix_place_attachments ON place_attachments(point_id,uploaded_at);
             CREATE INDEX ix_points_name ON points(name COLLATE NOCASE);
             CREATE INDEX ix_points_address ON points(address COLLATE NOCASE);
             CREATE INDEX ix_points_latitude ON points(latitude);

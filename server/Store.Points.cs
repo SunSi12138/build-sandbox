@@ -299,6 +299,8 @@ public sealed partial class Store
             PrepareWrite();
             _ = GetPoint(id);
             RequireUnmergedPoint(id);
+            using (var attached = Command("SELECT 1 FROM place_attachments WHERE point_id=$id LIMIT 1;", null, ("$id", id)))
+                if (attached.ExecuteScalar() != null) throw new ApiException(409, "该场所还有档案附件，请保留资料并改为停用，或先移除附件。");
             using (var used = Command("SELECT (SELECT COUNT(*) FROM inspections WHERE point_id=$id) + (SELECT COUNT(*) FROM campaigns WHERE point_id=$id) + (SELECT COUNT(*) FROM community_records WHERE parent_id=$id AND kind IN('unit','use')) + (SELECT COUNT(*) FROM community_records r,json_each(r.body,'$.pointIds') j WHERE r.kind='plan' AND j.value=$id);", null, ("$id", id)))
                 if (Convert.ToInt32(used.ExecuteScalar()) > 0) throw new ApiException(409, "该场所已有使用、检查或工作安排记录，请改为停用以保留资料。");
             ExecuteWithPhotoDeletion(ReadPhotos(pointId: id).Select(photo => photo.Id).ToArray(), transaction =>

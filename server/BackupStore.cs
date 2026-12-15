@@ -185,7 +185,7 @@ public sealed partial class Store
             }
             var limit = name switch
             {
-                "app.db" => 256L * 1024 * 1024,
+                "app.db" => 2L * 1024 * 1024 * 1024,
                 "manifest.json" => 16L * 1024,
                 _ when IsArchivePhotoPath(name) => name.EndsWith(".thumb.jpg", StringComparison.Ordinal) ? PhotoStorage.MaximumThumbnailBytes : PhotoStorage.MaximumUploadBytes,
                 _ => throw new InvalidDataException("压缩包只能包含 app.db、manifest.json 与 photos 中的 JPEG 照片。")
@@ -330,6 +330,7 @@ public sealed partial class Store
     // contract. LIMIT 0 checks column existence without loading user data.
     private static readonly string[] RequiredSchemaQueries =
     [
+        "SELECT id,point_id,name,uploaded_at,content FROM place_attachments LIMIT 0;",
         "SELECT id,name FROM community_tags LIMIT 0;",
         "SELECT kind,record_id,revision FROM record_tag_sets LIMIT 0;",
         "SELECT kind,record_id,tag_id FROM record_tags LIMIT 0;",
@@ -460,7 +461,7 @@ public sealed partial class Store
         }
     }
 
-    private static async Task CopyLimitedAsync(Stream source, Stream destination, long limit, CancellationToken cancellationToken)
+    private static async Task CopyLimitedAsync(Stream source, Stream destination, long limit, CancellationToken cancellationToken, string tooLarge = "恢复压缩包超过 4 GiB，请在服务器上使用已保留的备份目录手动恢复。")
     {
         var buffer = new byte[64 * 1024];
         long total = 0;
@@ -468,7 +469,7 @@ public sealed partial class Store
         while ((count = await source.ReadAsync(buffer, cancellationToken)) != 0)
         {
             total = checked(total + count);
-            if (total > limit) throw new ApiException(413, "恢复压缩包超过 4 GiB，请在服务器上使用已保留的备份目录手动恢复。");
+            if (total > limit) throw new ApiException(413, tooLarge);
             await destination.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
         }
     }

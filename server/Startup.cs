@@ -262,6 +262,7 @@ internal static class Startup
         CommunityApi.Map(app, store);
         store.MapCommunityOperations(app);
         store.MapTags(app);
+        store.MapPlaceAttachments(app);
         store.MapNearbyPlaces(app);
         PhotoApi.Map(app, store);
         store.MapBackupApi(app);

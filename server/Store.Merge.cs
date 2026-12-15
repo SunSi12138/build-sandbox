@@ -115,6 +115,7 @@ public sealed partial class Store
                 INSERT OR IGNORE INTO record_tags(kind,record_id,tag_id)
                   SELECT 'point',$target,tag_id FROM record_tags WHERE kind='point' AND record_id=$source;
                 DELETE FROM record_tag_sets WHERE kind='point' AND record_id=$source;
+                UPDATE place_attachments SET point_id=$target WHERE point_id=$source;
                 UPDATE inspections SET point_id=$target WHERE point_id=$source;
                 UPDATE campaigns SET point_id=$target WHERE point_id=$source;
                 UPDATE photos SET point_id=$target WHERE point_id=$source AND id NOT IN (
