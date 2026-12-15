@@ -45,6 +45,8 @@ def main() -> None:
             files.append((file, "hbtool/wwwroot/" + file.relative_to(args.web_static).as_posix(), 0o644))
     root = Path(__file__).resolve().parent.parent
     files.extend([(root / "tools/migrate-v6-v7.py", "hbtool/tools/migrate-v6-v7.py", 0o644),
+                  (root / "docs/mcp.md", "hbtool/docs/mcp.md", 0o644),
+                  (root / "docs/mcp-tools.md", "hbtool/docs/mcp-tools.md", 0o644),
                   (root / "docs/upgrade-v7.md", "hbtool/docs/upgrade-v7.md", 0o644),
                   (root / "scripts/linux/start-linux.sh", "hbtool/start-linux.sh", 0o755),
                   (root / "scripts/linux/启动应用.desktop", "hbtool/启动应用.desktop", 0o755)])
