@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { detailReturn, relatedPlace } from '~/utils/detailNavigation'
 import type { FormError } from '@nuxt/ui'
 import type {
   InspectionDetailDto,
@@ -32,12 +33,7 @@ const extraFields=computed(()=>detail.value?.inspection.fieldSnapshot
 onMounted(async()=>{try{inspectionTypes.value=await $fetch('/api/records/inspection-type')}catch{}})
 const editPhotoIds=ref<string[]>([])
 const editPhotoBusy=ref(false),editPhotoFailed=ref(false)
-const back = computed(() => {
-  const value = queryText(route.query.returnTo)
-  return /^\/(?:map|plans|reminders)(?:\?|$)/.test(value) || value.startsWith('/points/') || /^\/inspections\/?(?:\?|$)/.test(value)
-    ? value
-    : '/inspections'
-})
+const back = computed(() => detailReturn(queryText(route.query.returnTo), '/inspections'))
 const expanded = reactive<Record<string, boolean>>({}),
   historyOpen = reactive<Record<string, boolean>>({})
 const batchOpen = ref(false),
@@ -284,7 +280,7 @@ async function deleteRecord() {
   try {
     await $fetch(`/api/inspections/${id.value}`, { method: 'DELETE', query: { confirm: 'true' }, retry: 0 })
     deleteOpen.value = false
-    await navigateTo('/inspections')
+    await navigateTo(detail.value?.inspection.pointTemporary && back.value.startsWith('/points/') ? '/inspections' : back.value)
   } catch (cause) { deleteError.value = errorMessage(cause) }
   finally { deleting.value = false }
 }
@@ -380,7 +376,7 @@ watch(() => route.query.issue, revealIssue)
               <dt>场所</dt>
               <dd>
                 <NuxtLink
-                  :to="`/points/${detail.inspection.pointId}`"
+                  :to="relatedPlace(detail.inspection.pointId, back, route.fullPath)"
                   class="inline-flex items-center text-primary"
                   >{{ detail.inspection.pointName }}</NuxtLink
                 >

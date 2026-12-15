@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { detailReturn } from '~/utils/detailNavigation'
 import {downloadWord} from '~/utils/wordDownload'
 import type { PointDetailDto } from '~/types/api'
 import {
@@ -26,10 +27,7 @@ const loading = ref(true),
   promoteOpen = ref(false)
 const id = computed(() => queryText(route.params.id))
 const historyOpen = ref(false)
-const back = computed(() => {
-  const value = queryText(route.query.returnTo)
-  return /^\/points\/?(?:\?|$)/.test(value) ? value : '/points'
-})
+const back = computed(() => detailReturn(queryText(route.query.returnTo), '/points'))
 useHead({ title: computed(() => `${detail.value?.point.name || '场所详情'} · 社区管理`) })
 async function load() {
   if (!id.value) return
@@ -209,7 +207,7 @@ watch(id, load, { immediate: true })
           <NuxtLink
             v-for="issue in detail.openIssues"
             :key="issue.id"
-            :to="`/inspections/${issue.inspectionId}?issue=${issue.id}`"
+            :to="{ path: `/inspections/${issue.inspectionId}`, query: { issue: issue.id, returnTo: route.fullPath } }"
             class="list-row"
             ><div class="row-body">
               <p class="row-title">
@@ -243,7 +241,7 @@ watch(id, load, { immediate: true })
         </section>
         <section class="panel" data-testid="point-campaign-history">
           <div class="panel-head"><h2 class="section-title">历史整治</h2><UButton :to="`/campaigns?pointId=${id}`" label="查看全部" color="neutral" variant="link" /></div>
-          <NuxtLink v-for="record in detail.campaigns ?? []" :key="record.id" :to="`/campaigns/${record.id}`" class="list-row"><div class="row-body"><p class="row-title"><span>{{ record.name }}</span></p><p class="row-secondary">{{ record.date }} · {{ record.typeName }}</p></div></NuxtLink>
+          <NuxtLink v-for="record in detail.campaigns ?? []" :key="record.id" :to="{ path: `/campaigns/${record.id}`, query: { returnTo: route.fullPath } }" class="list-row"><div class="row-body"><p class="row-title"><span>{{ record.name }}</span></p><p class="row-secondary">{{ record.date }} · {{ record.typeName }}</p></div></NuxtLink>
           <EmptyState v-if="!detail.campaigns?.length" title="暂无整治记录" />
         </section> </template
     ></PageState>
