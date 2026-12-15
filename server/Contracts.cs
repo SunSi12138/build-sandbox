@@ -134,3 +134,6 @@ public sealed record BatchTagsRequest(string Kind, string[] Ids, string Operatio
 public sealed record BatchTagsResult(int Updated);
 public sealed record PointHistoryQuery(string PointId, string? From = null, string? To = null, string? Status = null, int Page = 1, int PageSize = 10);
 public sealed record PointHistoryPage(IssueDetailDto[] Items, int Total, int Page, int PageSize);
+public sealed record WorkReportQuery(string From, string To, string? CommunityId = null, string? PointId = null);
+public sealed record WorkReportDto(string From, string To, string Scope, int Inspections, int Points, int Issues,
+    int Pending, int AwaitingReview, int Closed, int Overdue, int Activities, int Remediations, int Matters, int ClosedMatters, string Summary);

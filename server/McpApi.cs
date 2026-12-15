@@ -446,6 +446,9 @@ internal sealed class McpApi
         Add("get_point_history", "按点位查询问题、反馈、复核、退回和各轮照片，按原排查日期筛选。query.pointId 必填，status 可用 pending、feedback、closed，pageSize 最大 30。",
             a => Result(_store.PointHistory(Query(a, Json.PointHistoryQuery)), Json.PointHistoryPage),
             required: ["query"], payload: Json.PointHistoryQuery, payloadName: "query");
+        Add("get_work_report", "生成中文工作报告和汇总数。query.from、to 必填，按排查日、活动开始日、事项接收日统计，状态按当前值。可按社区和点位筛选，事项通过关联点位去重。",
+            a => Result(_store.WorkReport(Query(a, Json.WorkReportQuery)), Json.WorkReportDto),
+            required: ["query"], payload: Json.WorkReportQuery, payloadName: "query");
         return tools.OrderBy(tool => tool.ProtocolTool.Name, StringComparer.Ordinal).ToArray();
     }
 }
