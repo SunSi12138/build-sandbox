@@ -1274,6 +1274,8 @@ class ApiSmoke:
         call("delete_matter", {"id": matter["id"], "confirm": True})
         call("delete_point", {"id": point_id, "confirm": True})
         self.json("GET", "/api/points/" + point_id, expected=404)
+        from mcp_catalog import exercise_catalog
+        exercise_catalog(call, by_name, readonly, JPEG)
         # Generate a token, verify persistence and live revocation without a host restart.
         issued = self.json("PUT", "/api/system/mcp", {"mode": "read", "tokenAction": "generate"})
         token = issued["token"]
