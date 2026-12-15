@@ -296,3 +296,13 @@ a.list-row:hover { background:var(--surface-2); }
   .main-map-layer .map-north{bottom:calc(196px + env(safe-area-inset-bottom))}
   .main-map-layer .simple-map .ol-scale-line{bottom:calc(68px + env(safe-area-inset-bottom))}
 }
+
+.page-heading { display:flex; min-width:0; align-items:center; gap:4px; }
+.page-header.detail-header { display:grid; grid-template-columns:1fr minmax(0, 44%) 1fr; gap:4px; }
+.detail-header .page-title-wrap.has-back { display:contents; }
+.detail-header .page-back { position:static; justify-self:start; }
+.detail-header .page-heading { justify-content:center; }
+.detail-header .page-actions { justify-self:end; gap:2px; }
+@media (min-width: 768px) {
+  .page-header.detail-header { grid-template-columns:1fr minmax(0, min(56%, 100% - 360px)) 1fr; }
+}

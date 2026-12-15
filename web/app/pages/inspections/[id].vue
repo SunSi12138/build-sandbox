@@ -398,21 +398,21 @@ watch(() => route.query.issue, revealIssue)
         ><div class="hidden items-center gap-2 md:flex">
           <UButton
             @click="exportRecord('record')"
-            label="导出排查记录单"
+            icon="i-lucide-file-text" title="导出排查记录单" aria-label="导出排查记录单"
             color="neutral"
             variant="outline"
             data-testid="export-record"
           /><UButton
             v-if="detail.issues.length"
             @click="exportRecord('notice')"
-            label="导出整改通知单"
+            icon="i-lucide-file-warning" title="导出整改通知单" aria-label="导出整改通知单"
             color="neutral"
             variant="outline"
             data-testid="export-notice"
           /><UButton
             v-if="allClosed"
             @click="exportRecord('rectification')"
-            label="导出整改记录单"
+            icon="i-lucide-file-check" title="导出整改记录单" aria-label="导出整改记录单"
             color="neutral"
             variant="outline"
             data-testid="export-rectification"
@@ -420,8 +420,8 @@ watch(() => route.query.issue, revealIssue)
         </div>
         <UDropdownMenu :items="exportItems"
           ><UButton
-            label="导出"
-            trailing-icon="i-lucide-chevron-down"
+            icon="i-lucide-download"
+            aria-label="导出"
             color="neutral"
             variant="outline"
             class="mobile-only" /></UDropdownMenu

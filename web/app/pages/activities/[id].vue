@@ -52,7 +52,7 @@ watch(id, () => { detail.value = null; void load() }, { immediate: true })
   <div class="page-stack">
     <PageHeader :title="detail?.activity.name ?? '活动详情'" :back="back">
       <template v-if="detail" #actions>
-        <UButton color="neutral" variant="outline" :loading="downloading" data-testid="export-activity-record" @click="exportRecord"><span class="desktop-only">导出活动记录单</span><span class="mobile-only">导出</span></UButton>
+        <UButton color="neutral" variant="outline" :loading="downloading" icon="i-lucide-download" aria-label="导出活动记录单" title="导出活动记录单" data-testid="export-activity-record" @click="exportRecord" />
         <UDropdownMenu :items="menu"><UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" aria-label="更多" /></UDropdownMenu>
       </template>
     </PageHeader>
@@ -73,7 +73,6 @@ watch(id, () => { detail.value = null; void load() }, { immediate: true })
         <section class="panel">
           <div class="panel-head"><h2 class="section-title">基本信息</h2><UButton label="编辑信息" color="neutral" variant="link" :to="`/activities/new?edit=${id}`" /></div>
           <div class="panel-body"><dl class="detail-grid">
-            <div class="detail-wide"><dt>活动名称</dt><dd>{{ detail.activity.name }}</dd></div>
             <div><dt>活动类型</dt><dd>{{ detail.activity.typeName }}</dd></div>
             <div><dt>所属社区</dt><dd>{{ detail.activity.communityName || '跨社区' }}</dd></div>
             <div><dt>开展日期</dt><dd>{{ detail.activity.date }}<template v-if="detail.activity.endDate && detail.activity.endDate !== detail.activity.date"> 至 {{ detail.activity.endDate }}</template></dd></div>
