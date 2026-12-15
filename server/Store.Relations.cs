@@ -173,6 +173,12 @@ public sealed partial class Store
     {
         lock (_gate)
         {
+            var links = request.PointIds is not null || request.InspectionIds is not null || request.ActivityIds is not null;
+            if ((kind != "matter" && links) || (kind == "matter" && request.MatterIds is not null) ||
+                (kind == "issue" && request.TagIds is not null))
+                throw new ApiException(400, "关联字段与记录类型不匹配，更换排查或活动点位请使用更换点位操作。");
+            if (!links && request.TagIds is null && request.MatterIds is null)
+                throw new ApiException(400, "请至少指定一类关联，清空请传空数组。");
             PrepareWrite(); RequireOwner(kind, id);
             using var tx = _db.BeginTransaction();
             ReplaceTags(kind, id, request.TagIds, tx);

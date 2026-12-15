@@ -19,7 +19,13 @@ internal sealed class McpApi
     private readonly McpSettingsService _settings;
     private const int MaxBinaryBytes = 6 * 1024 * 1024;
     private const string DocxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-    private static readonly AppJsonContext Json = AppJsonContext.Default;
+    // Only MCP uses strict request parsing. Nested DTOs use the same options as the root.
+    private static readonly AppJsonContext Json = new(new JsonSerializerOptions
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false
+    });
     private static readonly JsonElement EmptyObject = Parse("{}");
     private const string IdFields = """{"id":{"type":"string","description":"Record ID returned by a list/detail tool"}}""";
     private const string DeleteFields = """{"id":{"type":"string"},"confirm":{"type":"boolean","const":true,"description":"Explicit user approval to delete this record"}}""";
@@ -123,6 +129,7 @@ internal sealed class McpApi
     {
         if (node is JsonObject obj)
         {
+            if (obj["properties"] is JsonObject) obj["additionalProperties"] = false;
             foreach (var (key, child) in obj.ToArray())
             {
                 if (key == "$ref" && child is JsonValue reference && reference.TryGetValue<string>(out var text) && text.StartsWith('#'))
@@ -270,7 +277,7 @@ internal sealed class McpApi
                 return ValueTask.FromResult(invoke(args));
             }
             catch (ApiException error) { return ValueTask.FromResult(Error($"{error.StatusCode}: {error.Message}")); }
-            catch (JsonException) { return ValueTask.FromResult(Error("400: 参数格式错误。")); }
+            catch (JsonException error) { return ValueTask.FromResult(Error($"400: 参数名或格式错误（{error.Path ?? "$"}），请按工具参数说明提交。")); }
             catch (FormatException) { return ValueTask.FromResult(Error("400: Base64 数据格式错误。")); }
             catch (Microsoft.Data.Sqlite.SqliteException error) when (error.SqliteErrorCode == 19)
             { return ValueTask.FromResult(Error("409: 数据重复或仍被其他记录引用。")); }
@@ -306,8 +313,8 @@ internal sealed class McpApi
                 call(Text(a, "id")); return Ok();
             }, DeleteFields, ["id", "confirm"], write: true, destructive: true);
         void Relations(string kind) =>
-            Edit("set_" + kind + "_relations", "替换指定记录的标签或事项关联；未提交的列表保持不变，空数组解除全部。", (string id, RecordRelationsRequest body) =>
-            { _store.SetRelations(kind, id, body); return new OkDto(); }, Json.RecordRelationsRequest, Json.OkDto);
+            Edit("set_" + kind + "_relations", "替换指定记录的标签或事项关联；未提交的列表保持不变，空数组解除全部。", (string id, RelatedMatterRequest body) =>
+            { _store.SetRelations(kind, id, new(body.TagIds, body.MatterIds)); return new OkDto(); }, Json.RelatedMatterRequest, Json.OkDto);
 
         Read("get_bootstrap", "获取当前日期、设置及社区、点位类型、问题类型、活动类型、整治类型、标签字典。写入前用这些真实 ID。", _store.GetBootstrap, Json.BootstrapDto);
         Read("get_dashboard", "获取首页待办、逾期、待复查、超周期排查、待办理事项等统计。", () => _store.GetDashboard(), Json.DashboardDto);
@@ -367,8 +374,8 @@ internal sealed class McpApi
         foreach (var kind in new[] { "point", "inspection", "activity" }) Relations(kind);
         Edit("set_issue_relations", "替换问题的事项关联，空数组解除全部。问题沿用排查标签。", (string id, MatterLinksRequest body) =>
         { _store.SetRelations("issue", id, new RecordRelationsRequest(MatterIds: body.MatterIds)); return new OkDto(); }, Json.MatterLinksRequest, Json.OkDto);
-        Edit("set_matter_relations", "批量替换事项的标签、点位、排查、活动关联。省略的列表保持不变，空数组解除该类关联。", (string id, RecordRelationsRequest body) =>
-        { _store.SetRelations("matter", id, body); return new OkDto(); }, Json.RecordRelationsRequest, Json.OkDto);
+        Edit("set_matter_relations", "批量替换事项的标签、点位、排查、活动关联。省略的列表保持不变，空数组解除该类关联。", (string id, MatterRelationsRequest body) =>
+        { _store.SetRelations("matter", id, new(body.TagIds, null, body.PointIds, body.InspectionIds, body.ActivityIds)); return new OkDto(); }, Json.MatterRelationsRequest, Json.OkDto);
         Create("create_community", "新增社区字典项。", body => _store.SaveCommunity(null, body), Json.CommunityWriteRequest, Json.CommunityDto);
         Edit("update_community", "编辑社区名称与抬头。", (id, body) => _store.SaveCommunity(id, body), Json.CommunityWriteRequest, Json.CommunityDto);
         Delete("delete_community", "删除未引用的社区。", _store.DeleteCommunity);

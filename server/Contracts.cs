@@ -122,5 +122,8 @@ public sealed record MatterReminderDto(int PendingCount, int OverdueCount, Matte
 public sealed record AttachmentDto(string Id, string PointId, string Name, string Notes, long Size, string ContentType, string UploadedAt, string Sha256, bool CanPreview);
 public sealed record AttachmentUpdateRequest(string Name, string? Notes = null);
 
+public sealed record RelatedMatterRequest(string[]? TagIds = null, string[]? MatterIds = null);
+public sealed record MatterRelationsRequest(string[]? TagIds = null, string[]? PointIds = null,
+    string[]? InspectionIds = null, string[]? ActivityIds = null);
 public sealed record RecordRelationsRequest(string[]? TagIds = null, string[]? MatterIds = null,
     string[]? PointIds = null, string[]? InspectionIds = null, string[]? ActivityIds = null);

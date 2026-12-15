@@ -69,6 +69,8 @@ namespace StreetEcoTool;
 [JsonSerializable(typeof(AttachmentDto[]))]
 [JsonSerializable(typeof(AttachmentUpdateRequest))]
 [JsonSerializable(typeof(PageDto<MatterDto>), TypeInfoPropertyName = "MatterPage")]
+[JsonSerializable(typeof(RelatedMatterRequest))]
+[JsonSerializable(typeof(MatterRelationsRequest))]
 [JsonSerializable(typeof(RecordRelationsRequest))]
 [JsonSerializable(typeof(PointQuery))]
 [JsonSerializable(typeof(InspectionQuery))]
