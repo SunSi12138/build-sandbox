@@ -28,9 +28,11 @@ import { fromLonLat, toLonLat } from 'ol/proj'
 import { Fill, Stroke, Style, Circle, Text } from 'ol/style'
 import { configureDeepRaster, rasterPreload, readMapView, type SavedMapView } from '~/utils/mapRendering'
 import 'ol/ol.css'
+import { mapSymbol, type MapTopic } from '~/utils/mapTopics'
 import type { GeoShape, MapFeature, MapLayer } from '~/types/community'
 
-const props = withDefaults(defineProps<{ features?: MapFeature[]; layers?: MapLayer[]; editable?: boolean; selectedId?: string; height?: string; immersive?: boolean; focusPadding?: number[]; loadDepth?: number; exportFeatures?: MapFeature[] }>(), { features: () => [], layers: () => [], editable: true, height: '65vh' })
+const props = withDefaults(defineProps<{ topic?: MapTopic; highlightedIds?: string[]; features?: MapFeature[]; layers?: MapLayer[]; editable?: boolean; selectedId?: string; height?: string; immersive?: boolean; focusPadding?: number[]; loadDepth?: number; exportFeatures?: MapFeature[] }>(), { topic: 'base', highlightedIds: () => [], features: () => [], layers: () => [], editable: true, height: '65vh' })
+const highlighted = computed(() => new Set(props.highlightedIds))
 const shape = defineModel<GeoShape | null>({ default: null })
 type MapTool = 'box' | 'polygon' | 'line' | 'area'
 const emit = defineEmits<{
@@ -172,16 +174,46 @@ function readShape(g: Geometry): GeoShape {
   if (g instanceof MultiPolygon) { const areas = g.getCoordinates().map(p => p[0]!.map(xy)); return { type: 'MultiPolygon', coordinates: areas[0]!, areas } }
   return { type: 'Polygon', coordinates: (g as Polygon).getCoordinates()[0]!.map(xy) }
 }
-function featureStyle(feature: { get: (key: string) => unknown }) {
+function featureStyle(feature: { get: (key: string) => unknown }, resolution: number, printTopic?: MapTopic) {
   const item = feature.get('record') as MapFeature | undefined
-  const color=item?.color||(item?.kind==='grid'?'#64748b':'#087f70')
-  const selected=props.selectedId===item?.id
-  const base=new Style({zIndex:item?.kind==='grid'?0:10,fill:new Fill({color:`${color}${item?.kind==='grid'?'15':'30'}`}),stroke:new Stroke({color,width:selected?4:2,lineDash:item?.kind==='grid'?[6,5]:undefined}),image:new Circle({radius:selected?7:5,fill:new Fill({color}),stroke:new Stroke({color:'#fff',width:2})})})
-  const text=(value:string,offsetY:number,bold=false)=>new Style({zIndex:item?.kind==='grid'?1:11,text:new Text({text:value,font:`${bold?'600 ':''}14px Microsoft YaHei,Segoe UI Emoji,sans-serif`,offsetY,fill:new Fill({color:'#17211e'}),stroke:new Stroke({color:'#fff',width:4}),overflow:true,textAlign:'center'})})
-  if(item?.kind==='grid'){const extent=geometry(item.shape).getExtent();const label=text(item.name,12,true);label.setGeometry(new Point([(extent[0]!+extent[2]!)/2,extent[3]!]));return [base,label]}
-  const labels=[text(item?.name??'',-18,true)]
-  for(const [index,use] of (item?.uses??[]).entries())labels.push(text(`${use.icon} ${use.purposeName}${use.name===use.purposeName?'':' · '+use.name}`,8+index*23))
-  return [base,...labels]
+  if (!item) return []
+  const { color } = mapSymbol(printTopic ?? props.topic, item)
+  const grid = item.kind === 'grid'
+  const selected = printTopic === undefined && (props.selectedId === item.id || (!grid && highlighted.value.has(item.id)))
+  const base = new Style({
+    zIndex: grid ? 0 : 10,
+    fill: new Fill({ color: color + (grid ? '15' : '30') }),
+    stroke: new Stroke({ color, width: selected ? 4 : 2, lineDash: grid ? [6, 5] : undefined }),
+    image: new Circle({ radius: selected ? 7 : 5, fill: new Fill({ color }), stroke: new Stroke({ color: '#fff', width: 2 }) }),
+  })
+  const styles = [base]
+  if (selected) styles.unshift(new Style({
+    zIndex: grid ? -1 : 9,
+    stroke: new Stroke({ color: '#155eef', width: 8 }),
+    image: new Circle({ radius: 11, fill: new Fill({ color: '#155eef' }) }),
+  }))
+  const text = (value: string, offsetY: number, bold = false) => new Style({
+    zIndex: grid ? 1 : 11,
+    text: new Text({
+      text: value, font: (bold ? '600 ' : '') + '14px Microsoft YaHei,Segoe UI Emoji,sans-serif', offsetY,
+      fill: new Fill({ color: '#17211e' }), stroke: new Stroke({ color: '#fff', width: 4 }), overflow: true, textAlign: 'center',
+    }),
+  })
+  if (grid) {
+    const extent = (feature.get('geometry') as Geometry).getExtent()
+    const label = text(item.name, 12, true)
+    label.setGeometry(new Point([(extent[0]! + extent[2]!) / 2, extent[3]!]))
+    styles.push(label)
+  } else if (selected || resolution < 5 || printTopic !== undefined) {
+    styles.push(text(item.name, -18, true))
+    if (selected || resolution < 2.5 || printTopic !== undefined) {
+      for (const [index, use] of (item.uses ?? []).entries()) {
+        const suffix = use.name === use.purposeName ? '' : ' · ' + use.name
+        styles.push(text(use.icon + ' ' + use.purposeName + suffix, 8 + index * 23))
+      }
+    }
+  }
+  return styles
 }
 function refreshFeatures() {
   source.clear()
@@ -484,6 +516,7 @@ async function exportImage(options: {
   }
   const selectedLayers = props.layers.filter(x => options.layerIds.includes(x.id)).sort((a, b) => a.sortOrder - b.sortOrder)
   const tileLoads = new Map(selectedLayers.map(layer => [layer.id, { success: 0, error: 0, requested: 0 }]))
+  const printTopic = props.topic
   const selectedFeatures = (props.exportFeatures ?? props.features).filter(x => !x.disabled && (x.kind === 'grid' ? options.grids : options.markers))
   const total = partitions * partitions
   options.onProgress?.(0, total)
@@ -532,7 +565,7 @@ async function exportImage(options: {
     const exportView = new View({projection:view.getProjection(),center:mapCenterForPixel(0,0),resolution:resolution/scale,rotation})
     exportMap = new OLMap({
       target:host,pixelRatio:1,controls:[],interactions:[],view:exportView,
-      layers:[new VectorLayer({source:featureSource,style:featureStyle,zIndex:100,declutter:false})],
+      layers:[new VectorLayer({source:featureSource,style:(f, res) => featureStyle(f, res, printTopic),zIndex:100,declutter:false})],
     })
     for (const item of selectedLayers) {
       if (item.archive?.error) continue
@@ -649,7 +682,7 @@ watch(() => props.loadDepth, () => {
   refreshLayers()
   map?.render()
 })
-watch(() => props.selectedId, () => source.changed())
+watch([() => props.topic, () => props.selectedId, highlighted], () => source.changed())
 watch(snapEnabled, () => { snaps.forEach(x => map?.removeInteraction(x)); snaps = []; if (mode.value !== 'view') addSnap() })
 watch(element, target => {
   if (!target || map) return
