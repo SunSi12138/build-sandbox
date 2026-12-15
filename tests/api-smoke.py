@@ -851,6 +851,25 @@ class ApiSmoke:
         self.origin = f"http://{address}:{info['port']}"
         lan_only = wait_for_listen([address])
         require(lan_only["canConfigure"], "LAN-only mode hid the listening editor on the host itself")
+        expected_urls = [self.origin + "/mcp"]
+        require(self.json("GET", "/api/system/mcp")["urls"] == expected_urls, "MCP did not follow the selected adapter")
+        try:
+            self.json("PUT", "/api/system/mcp", {"mode": "read", "tokenAction": "clear"})
+            self.request("POST", "/mcp", {}, expected=403)
+            saved = self.json("PUT", "/api/system/mcp", {"mode": "read", "tokenAction": "generate"})
+            self.request("POST", "/mcp", {}, expected=401)
+            connection = http.client.HTTPConnection(address, info["port"], timeout=10)
+            try:
+                connection.request("POST", "/mcp", body=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                    "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "hbtool-smoke", "version": "1"}}}),
+                    headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                             "MCP-Protocol-Version": "2025-11-25", "Authorization": "Bearer " + saved["token"]})
+                response = connection.getresponse()
+                require(response.status == 200 and b"protocolVersion" in response.read(), "MCP initialization on the active adapter failed")
+            finally:
+                connection.close()
+        finally:
+            self.json("PUT", "/api/system/mcp", {"mode": "off", "tokenAction": "clear"})
         require_closed_listener("127.0.0.1", info["port"])
         changed_back = self.json("PUT", "/api/system/listen", {"listen": ["127.0.0.1"]})
         require(changed_back["ok"], "LAN-only mode could not restore loopback from the host's own LAN address")
