@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { detailReturn } from '~/utils/detailNavigation'
+import type { UnitRecord } from '~/utils/placeUnits'
 import {downloadWord} from '~/utils/wordDownload'
 import type { PointDetailDto } from '~/types/api'
 import {
@@ -12,6 +13,8 @@ import {
 const route = useRoute(),
   toast = useToast()
 const detail = ref<PointDetailDto | null>(null)
+const units = ref<UnitRecord[]>([])
+const openIssues = computed(() => detail.value?.openIssues.filter(issue => !issue.voided) ?? [])
 const photos = computed(() => detail.value?.photos ?? [])
 const { bootstrap, load: loadBootstrap } = useAppData()
 const typeFields = computed(() => detail.value?.point.fieldSnapshot
@@ -29,16 +32,19 @@ const id = computed(() => queryText(route.params.id))
 const historyOpen = ref(false)
 const back = computed(() => detailReturn(queryText(route.query.returnTo), '/points'))
 useHead({ title: computed(() => `${detail.value?.point.name || '场所详情'} · 社区管理`) })
+let loadNumber = 0
 async function load() {
   if (!id.value) return
+  const number = ++loadNumber
   loading.value = true
   error.value = ''
   try {
-    detail.value = await $fetch<PointDetailDto>(`/api/points/${id.value}`)
+    const value = await $fetch<PointDetailDto>(`/api/points/${id.value}`)
+    if (number === loadNumber) detail.value = value
   } catch (value) {
-    error.value = errorMessage(value)
+    if (number === loadNumber) error.value = errorMessage(value)
   } finally {
-    loading.value = false
+    if (number === loadNumber) loading.value = false
   }
 }
 async function saved() {
@@ -46,7 +52,7 @@ async function saved() {
   await load()
 }
 async function toggleDisabled() {
-  if (!detail.value || changing.value) return
+  if (!detail.value || detail.value.mergedInto || changing.value || deleting.value) return
   changing.value = true
   try {
     await $fetch(`/api/points/${id.value}/status`, {
@@ -62,6 +68,7 @@ async function toggleDisabled() {
   }
 }
 async function remove() {
+  if (deleting.value || changing.value || detail.value?.mergedInto) return
   deleting.value = true
   deleteError.value = ''
   try {
@@ -80,83 +87,58 @@ async function remove() {
   }
 }
 async function exportPlace(){try{await downloadWord(`/api/points/${id.value}/export/record`,`${detail.value?.point.name||'场所'}-档案.docx`)}catch(e){toast.add({title:errorMessage(e),color:'error'})}}
-const menu = computed(() => [
-  {label:'导出档案 Word（含照片）',onSelect:()=>{void exportPlace()}},
-  { label: '变更记录', onSelect: () => { historyOpen.value = true } },
-  ...(detail.value?.point.temporary
-    ? [
-        {
-          label: '转为常态场所',
-          onSelect: () => {
-            promoteOpen.value = true
-          },
-        },
-      ]
-    : []),
-  {
-    label: detail.value?.point.disabled ? '启用场所' : '停用场所',
-    onSelect: () => {
-      void toggleDisabled()
-    },
-  },
-  {
-    label: '删除场所',
-    color: 'error' as const,
-    onSelect: () => {
-      deleteError.value = ''
-      deleteOpen.value = true
-    },
-  },
-])
-watch(id, load, { immediate: true })
+function jump(target: string) {
+  document.getElementById(target)?.scrollIntoView({ block: 'start' })
+}
+watch(id, () => {
+  detail.value = null
+  units.value = []
+  deleteOpen.value = historyOpen.value = editorOpen.value = promoteOpen.value = false
+  void load()
+}, { immediate: true })
 </script>
 <template>
   <div class="page-stack">
     <RecordHistory v-model:open="historyOpen" :record-id="id" />
-    <UAlert v-if="detail?.mergedInto" title="此处资料已合并" color="info"><template #description><NuxtLink :to="`/points/${detail.mergedInto}`" class="underline">打开保留的场所</NuxtLink></template></UAlert>
-    <PageHeader :title="detail?.point.name || '场所详情'" :back="back"
-      ><template v-if="detail" #badge
-        ><StatusBadge v-if="detail.point.temporary" tone="outline">临时</StatusBadge
-        ><StatusBadge v-if="detail.point.disabled" tone="neutral">已停用</StatusBadge></template
-      ><template v-if="detail" #actions
-        ><UButton
-          label="编辑场所"
-          color="neutral"
-          variant="outline"
-          @click="editorOpen = true" /><UButton
-          :to="{ path: '/inspections/new', query: { pointId: id, returnTo:route.fullPath } }"
-          :disabled="detail.point.disabled"
-          class="header-action"
-          ><span class="mobile-only">检查</span><span class="desktop-only">新增检查</span></UButton
-        ><UButton :to="{ path: '/campaigns/new', query: { pointId: id, returnTo:route.fullPath } }" :disabled="detail.point.disabled" color="neutral" variant="outline" class="header-action" data-testid="point-new-campaign"><span class="mobile-only">整治</span><span class="desktop-only">新增整治</span></UButton><UDropdownMenu :items="menu"
-          ><UButton
-            label="更多" icon="i-lucide-ellipsis"
-            color="neutral"
-            variant="ghost"
-            aria-label="更多" /></UDropdownMenu></template
-    ></PageHeader>
-    <PageState :loading="loading" :error="error" @retry="load"
-      ><template v-if="detail">
-        <section v-if="photos.length" class="panel">
-          <div class="panel-head">
-            <h2 class="section-title">现场图片</h2>
-            <span class="text-xs text-muted">{{ photos.length }}/9</span>
+    <PageHeader :title="detail?.point.name || '场所档案'" :back="back" centered>
+      <template v-if="detail && !detail.mergedInto && !loading" #actions>
+        <DetailAction :label="detail.point.disabled ? '启用场所' : '停用场所'"
+          :icon="detail.point.disabled ? 'i-lucide-circle-check' : 'i-lucide-circle-x'"
+          :color="detail.point.disabled ? 'success' : 'neutral'" :loading="changing" :disabled="deleting"
+          data-testid="point-status" @click="toggleDisabled" />
+        <DetailAction label="删除场所" color="error" icon="i-lucide-trash-2" :disabled="changing"
+          data-testid="point-delete" @click="deleteError = ''; deleteOpen = true" />
+      </template>
+    </PageHeader>
+    <PageState :loading="loading" :error="error" @retry="load">
+      <template v-if="detail">
+        <UAlert v-if="detail.mergedInto" title="此处资料已合并" color="info">
+          <template #description>
+            <NuxtLink :to="{ path: `/points/${detail.mergedInto}`, query: { returnTo: back } }" class="underline">打开保留的场所</NuxtLink>
+          </template>
+        </UAlert>
+        <RecordTags kind="point" :record-id="id" :readonly="!!detail.mergedInto">
+          <div class="flex flex-wrap items-center gap-2">
+            <UButton label="使用情况" variant="soft" size="sm" @click="jump('place-uses')" />
+            <UButton :label="`未闭环 ${openIssues.length}`" variant="soft" size="sm" @click="jump('open-issues')" />
+            <UButton :label="`检查 ${detail.inspections.length}`" variant="soft" size="sm" @click="jump('past-inspections')" />
+            <UButton :label="`整治 ${detail.campaigns?.length ?? 0}`" variant="soft" size="sm" @click="jump('past-campaigns')" />
           </div>
-          <div class="panel-body">
-            <IssuePhotos :photos="photos" label="现场" />
-          </div>
-        </section>
+        </RecordTags>
         <section class="panel">
           <div class="panel-head">
             <h2 class="section-title">基本信息</h2>
-            <UButton
-              v-if="detail.point.temporary"
-              label="转为常态场所"
-              variant="link"
-              @click="promoteOpen = true"
-            />
+            <UButton v-if="!detail.mergedInto" icon="i-lucide-pencil" label="编辑信息" variant="link" @click="editorOpen = true" />
           </div>
           <dl class="detail-grid panel-body">
+            <div v-if="detail.point.temporary || detail.point.disabled" class="detail-wide">
+              <dt>场所状态</dt>
+              <dd class="flex flex-wrap items-center gap-2">
+                <StatusBadge v-if="detail.point.temporary" tone="outline">临时</StatusBadge>
+                <StatusBadge v-if="detail.point.disabled" tone="neutral">已停用</StatusBadge>
+                <UButton v-if="detail.point.temporary && !detail.mergedInto" label="转为常态场所" variant="link" @click="promoteOpen = true" />
+              </dd>
+            </div>
             <div>
               <dt>所属网格</dt>
               <dd>{{ detail.point.communityName }}</dd>
@@ -198,14 +180,18 @@ watch(id, load, { immediate: true })
             </div>
           </dl>
         </section>
-        <PlaceUses :point-id="id" />
-        <section class="panel">
+        <PlaceUnits v-model:units="units" :point-id="id" :readonly="!!detail.mergedInto" />
+        <div id="place-uses" class="scroll-mt-16">
+          <PlaceUses :point-id="id" :units="units" :use-id="queryText(route.query.useId)"
+            :readonly="!!detail.mergedInto" :disabled="detail.point.disabled" />
+        </div>
+        <section id="open-issues" class="panel scroll-mt-16">
           <div class="panel-head">
-            <h2 class="section-title">未完成问题</h2>
-            <span class="text-xs text-muted">{{ detail.openIssues.length }} 项</span>
+            <h2 class="section-title">未闭环问题</h2>
+            <span class="text-xs text-muted">{{ openIssues.length }} 项</span>
           </div>
           <NuxtLink
-            v-for="issue in detail.openIssues"
+            v-for="issue in openIssues"
             :key="issue.id"
             :to="{ path: `/inspections/${issue.inspectionId}`, query: { issue: issue.id, returnTo: route.fullPath } }"
             class="list-row"
@@ -220,17 +206,13 @@ watch(id, load, { immediate: true })
             <StatusBadge :tone="statusColor(issue.status)">{{
               statusLabel(issue.status)
             }}</StatusBadge></NuxtLink
-          ><EmptyState v-if="!detail.openIssues.length" title="暂无未完成问题" />
+          ><EmptyState v-if="!openIssues.length" title="暂无未闭环问题" />
         </section>
-        <section class="panel">
+        <section id="past-inspections" class="panel scroll-mt-16">
           <div class="panel-head">
             <h2 class="section-title">历史检查</h2>
-            <UButton
-              :to="`/inspections?pointId=${id}`"
-              label="查看全部"
-              color="neutral"
-              variant="link"
-            />
+            <UButton v-if="!detail.mergedInto" :to="{ path: '/inspections/new', query: { pointId: id, returnTo: route.fullPath } }"
+              :disabled="detail.point.disabled" label="新增检查" icon="i-lucide-plus" variant="link" data-testid="point-new-inspection" />
           </div>
           <InspectionRow
             v-for="record in detail.inspections"
@@ -239,12 +221,36 @@ watch(id, load, { immediate: true })
             :return-to="route.fullPath"
           /><EmptyState v-if="!detail.inspections.length" title="暂无检查记录" />
         </section>
-        <section class="panel" data-testid="point-campaign-history">
-          <div class="panel-head"><h2 class="section-title">历史整治</h2><UButton :to="`/campaigns?pointId=${id}`" label="查看全部" color="neutral" variant="link" /></div>
+        <section id="past-campaigns" class="panel scroll-mt-16" data-testid="point-campaign-history">
+          <div class="panel-head">
+            <h2 class="section-title">历史整治</h2>
+            <UButton v-if="!detail.mergedInto" :to="{ path: '/campaigns/new', query: { pointId: id, returnTo: route.fullPath } }"
+              :disabled="detail.point.disabled" label="新增整治" icon="i-lucide-plus" variant="link" data-testid="point-new-campaign" />
+          </div>
           <NuxtLink v-for="record in detail.campaigns ?? []" :key="record.id" :to="{ path: `/campaigns/${record.id}`, query: { returnTo: route.fullPath } }" class="list-row"><div class="row-body"><p class="row-title"><span>{{ record.name }}</span></p><p class="row-secondary">{{ record.date }} · {{ record.typeName }}</p></div></NuxtLink>
           <EmptyState v-if="!detail.campaigns?.length" title="暂无整治记录" />
-        </section> </template
-    ></PageState>
+        </section>
+        <section v-if="photos.length" class="panel">
+          <div class="panel-head">
+            <h2 class="section-title">现场图片</h2>
+            <span class="text-xs text-muted">{{ photos.length }}/9</span>
+          </div>
+          <div class="panel-body">
+            <IssuePhotos :photos="photos" label="现场" />
+          </div>
+        </section>
+        <PlaceAttachments v-if="!detail.mergedInto" :point-id="id" />
+        <section class="panel">
+          <div class="panel-head">
+            <h2 class="section-title">档案记录</h2>
+            <UButton label="变更记录" icon="i-lucide-clock-3" variant="link" @click="historyOpen = true" />
+          </div>
+          <div class="panel-body">
+            <UButton label="导出档案 Word（含照片）" icon="i-lucide-file-down" variant="outline" @click="exportPlace" />
+          </div>
+        </section>
+      </template>
+    </PageState>
     <PointEditor v-model:open="editorOpen" :point="detail?.point" @saved="saved" /><PointPromote
       v-model:open="promoteOpen"
       :point-id="id"
