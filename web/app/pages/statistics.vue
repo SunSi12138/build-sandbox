@@ -25,6 +25,19 @@ const signature = computed(() => JSON.stringify(filters.value)), queried = ref('
 const changed = computed(() => signature.value !== queried.value)
 const communityIdOption = useAllOption(communityId)
 const gridRows = computed(() => data.value ? [data.value.total,...data.value.grids] : [])
+const outcomeColumns = [
+  ['inspections','检查次数'], ['incomplete','未完成检查'], ['checkedPlaces','已查常态'],
+  ['checkedTemporary','已查临时'], ['checkedDisabled','已查停用'], ['issues','问题数'],
+  ['pending','待整改'], ['awaiting','待复查'], ['closed','已完成整改'],
+  ['overdue','超期'], ['returned','曾退回'], ['repeated','重复整改']
+] as const
+function coverageCells(row: Row) {
+  return [
+    ['已查 / 在用常态', row.checkedPlaces, row.places],
+    ['已查 / 在用临时', row.checkedTemporary, row.temporaryPlaces],
+    ['已查 / 已停用', row.checkedDisabled, row.disabledPlaces]
+  ] as const
+}
 let sequence = 0
 
 async function query() {
@@ -133,7 +146,17 @@ onBeforeUnmount(() => { sequence++ })
         <p class="panel-body text-sm text-muted">
           各网格只列直属场所，合计包含下级。覆盖率按在用常态场所计算，同一场所仅计一次。未完成和调入当前网格之前的检查不计入已查数。没有在用常态场所时显示“—”。
         </p>
-        <div class="overflow-auto">
+        <div class="mobile-summary">
+          <details v-for="row in gridRows" :key="row.id">
+            <summary><strong>{{ row.name }}</strong><span>常态覆盖率 {{ row.coverage }}</span></summary>
+            <dl>
+              <div v-for="[label,checked,total] in coverageCells(row)" :key="label">
+                <dt>{{ label }}</dt><dd>{{ checked }} / {{ total }}</dd>
+              </div>
+            </dl>
+          </details>
+        </div>
+        <div class="wide-summary overflow-auto">
           <table class="w-full text-sm">
             <thead><tr><th>网格</th><th>常态覆盖率</th><th>已查 / 在用常态</th><th>已查 / 在用临时</th><th>已查 / 已停用</th></tr></thead>
             <tbody><tr v-for="row in gridRows" :key="row.id">
@@ -148,20 +171,27 @@ onBeforeUnmount(() => { sequence++ })
       </p>
       <section v-for="group in [{name:'按网格',rows:gridRows},{name:'按检查类型',rows:data.types}]" :key="group.name" class="panel">
         <div class="panel-head"><strong>{{group.name}}</strong></div>
-        <div v-if="group.rows.length" class="overflow-auto">
-          <table class="w-full text-sm">
-            <thead><tr>
-              <th>名称</th><th>检查次数</th><th>未完成检查</th><th>已查常态</th><th>已查临时</th><th>已查停用</th>
-              <th>问题数</th><th>待整改</th><th>待复查</th><th>已完成整改</th><th>超期</th><th>曾退回</th><th>重复整改</th>
-            </tr></thead>
-            <tbody><tr v-for="row in group.rows" :key="row.id">
-              <td>{{row.name}}</td><td>{{row.inspections}}</td><td>{{row.incomplete}}</td>
-              <td>{{row.checkedPlaces}}</td><td>{{row.checkedTemporary}}</td><td>{{row.checkedDisabled}}</td>
-              <td>{{row.issues}}</td><td>{{row.pending}}</td><td>{{row.awaiting}}</td><td>{{row.closed}}</td>
-              <td>{{row.overdue}}</td><td>{{row.returned}}</td><td>{{row.repeated}}</td>
-            </tr></tbody>
-          </table>
-        </div>
+        <template v-if="group.rows.length">
+          <div class="mobile-summary">
+            <details v-for="row in group.rows" :key="row.id">
+              <summary>
+                <strong>{{ row.name }}</strong>
+                <span>检查 {{ row.inspections }} 次 · 问题 {{ row.issues }} 项</span>
+              </summary>
+              <dl>
+                <div v-for="[key,label] in outcomeColumns" :key="key"><dt>{{ label }}</dt><dd>{{ row[key] }}</dd></div>
+              </dl>
+            </details>
+          </div>
+          <div class="wide-summary overflow-auto">
+            <table class="w-full text-sm">
+              <thead><tr><th>名称</th><th v-for="[key,label] in outcomeColumns" :key="key">{{ label }}</th></tr></thead>
+              <tbody><tr v-for="row in group.rows" :key="row.id">
+                <td>{{row.name}}</td><td v-for="[key] in outcomeColumns" :key="key">{{ row[key] }}</td>
+              </tr></tbody>
+            </table>
+          </div>
+        </template>
         <EmptyState v-else title="没有符合条件的检查记录" />
       </section>
     </template>
@@ -171,4 +201,17 @@ onBeforeUnmount(() => { sequence++ })
 th,td{padding:12px;text-align:left;white-space:nowrap;border-bottom:1px solid var(--border)}
 th:first-child,td:first-child{position:sticky;left:0;background:var(--ui-bg,white)}
 .work-table td{white-space:normal;overflow-wrap:anywhere;min-width:5em;max-width:40em}
+.mobile-summary { display: none }
+@media (max-width: 720px) {
+  .wide-summary { display: none }
+  .mobile-summary { display: block; font-size: 14px }
+  details { padding: 0 12px; border-top: 1px solid var(--border) }
+  summary { cursor: pointer; padding-block: 14px; overflow-wrap: anywhere }
+  summary span { float: right; margin-left: 8px; color: var(--ui-text-muted) }
+  summary::after { content: ""; display: block; clear: both }
+  dl { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 16px; padding-bottom: 14px }
+  dl div { display: flex; justify-content: space-between; gap: 4px; flex-wrap: wrap }
+  dt { color: var(--ui-text-muted) }
+  dd { font-weight: 600; font-variant-numeric: tabular-nums }
+}
 </style>
