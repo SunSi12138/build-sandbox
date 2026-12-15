@@ -1,49 +1,221 @@
-import { chromium } from 'playwright'
+// Run against a disposable, empty CommunityGIS database and a generated web build.
+// From web/: npx playwright install --with-deps chromium && node community-smoke.mjs
+import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-const base = process.env.COMMUNITY_TEST_URL || 'http://127.0.0.1:5199'
-const output = path.resolve('../work/checks')
-await fs.mkdir(output,{recursive:true})
-async function api(url,body,method='POST'){const r=await fetch(base+url,{method:body===undefined?'GET':method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok)throw Error(`${url} ${r.status} ${await r.text()}`);return r.json()}
-const boot=await api('/api/bootstrap')
-const grid=await api('/api/communities',{name:'功能检查网格',title:'功能检查网格'})
-const place=await api('/api/points',{name:'幸福路18号',communityId:grid.id,typeId:boot.pointTypes[0].id,address:'幸福路18号',longitude:88.893426,latitude:29.274331,frequency:'monthly',disabled:false})
-await api(`/api/map/shapes/point/${place.id}`,{shape:{type:'Polygon',coordinates:[[88.892,29.274],[88.894,29.274],[88.894,29.276],[88.892,29.276],[88.892,29.274]]},revision:0},'PUT')
-const use=await api('/api/records/use',{name:'便民商店',parentId:place.id,data:{unitId:'',purposes:['商店','仓库'],contact:'张某',phone:'',startDate:'2026-01-01',endDate:'',state:'使用中',notes:'',photoIds:[]}})
-const types=await api('/api/records/inspection-type')
-const inspection=await api('/api/inspections',{pointId:place.id,date:boot.today,inspector:'王某',result:'issues',inspectionTypeId:types[0].id,useId:use.id,submissionKey:'smoke-inspection-'+Date.now(),issues:[{description:'通道堆物',requirement:'清理通道',deadline:boot.today,responsibleUnit:'店主'}]})
-const feedback=await api(`/api/issues/${inspection.issues[0].id}/feedback`,{date:boot.today,notes:'已清理',revision:inspection.issues[0].revision})
-await api(`/api/issues/${inspection.issues[0].id}/review`,{date:boot.today,conclusion:'现场确认已清理',revision:feedback.issue.revision})
-const incomplete=await api('/api/inspections',{pointId:place.id,date:boot.today,inspector:'王某',result:'incomplete',inspectionTypeId:types[0].id,incompleteReason:'二楼关门'})
-if(incomplete.inspection.rectifyStatus!=='incomplete')throw Error('Incomplete counted incorrectly')
-await api(`/api/records/use/${use.id}`,{name:'便民商店',parentId:place.id,data:{...use.data,state:'已结束',endDate:boot.today},revision:use.revision},'PUT')
-const saved=await api(`/api/inspections/${inspection.inspection.id}`)
-if(saved.inspection.useName!=='便民商店'||saved.issues[0].status!=='closed')throw Error('History or review failed')
-for(const format of ['xlsx','docx']){const r=await fetch(`${base}/api/reports/inspections/${format}`);if(!r.ok)throw Error(await r.text());await fs.writeFile(path.join(output,`检查台账.${format}`),Buffer.from(await r.arrayBuffer()))}
-for(const [url,name] of [[`/api/points/${place.id}/export/record`,'场所档案'],[`/api/inspections/${inspection.inspection.id}/export/record`,'检查记录']]){const r=await fetch(base+url);if(!r.ok)throw Error(await r.text());await fs.writeFile(path.join(output,name+'.docx'),Buffer.from(await r.arrayBuffer()))}
-const summary=await api('/api/statistics');if(summary.total.inspections!==2||summary.total.incomplete!==1||summary.total.closed!==1)throw Error('Statistics inconsistent')
-const scoped=await api(`/api/reports/inspections?ids=${incomplete.inspection.id}`);if(scoped.rows.length!==1||scoped.rows[0][0]!==incomplete.inspection.id)throw Error('Selected export scope')
-const converted=await api('/api/map/coordinates?lon=88.893426&lat=29.274331&system=gcj02');if(converted.type!=='Point'||converted.coordinates[0][0]===88.893426)throw Error('Coordinate conversion')
-const listening=await api('/api/system');const lan=listening.addresses.find(x=>!x.includes('127.0.0.1')&&!x.includes('localhost')&&!x.includes('[::1]'));if(lan){const health=await fetch(lan.replace(/\/$/,'')+'/api/health');if(!health.ok)throw Error('LAN endpoint unreachable')}
-const browser=await chromium.launch({channel:'msedge',headless:true})
-const context=await browser.newContext({viewport:{width:1440,height:1000}})
-const external=[],errors=[]
-await context.route('**/*',route=>{const url=new URL(route.request().url());if(!['127.0.0.1','localhost'].includes(url.hostname)&&['http:','https:'].includes(url.protocol)){external.push(url.href);return route.abort()}return route.continue()})
-const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message))
-await page.goto(base+'/#/map');await page.getByRole('heading',{name:'社区地图',exact:true}).waitFor();await page.waitForTimeout(1500)
-await page.screenshot({path:path.join(output,'map-desktop.png'),fullPage:true})
-await page.goto(base+`/#/points/${place.id}`);await page.getByText('经营和使用情况',{exact:true}).waitFor();await page.screenshot({path:path.join(output,'place-desktop.png'),fullPage:true})
-await page.setViewportSize({width:390,height:844});await page.goto(base+'/#/inspections/new?pointId='+place.id);await page.getByRole('heading',{name:'检查内容',exact:true}).waitFor();await page.screenshot({path:path.join(output,'inspection-mobile.png'),fullPage:true})
-await page.getByTestId('photo-file-input').first().setInputFiles(path.join(output,'map-desktop.png'))
-await page.getByTestId('photo-uploaded').first().waitFor({timeout:30000})
-await page.getByRole('button',{name:'存入草稿箱',exact:true}).click()
-await page.waitForFunction(async()=>{const data=await(await fetch('/api/records/draft')).json();return data.length===1})
-const draft=await api('/api/records/draft');if(draft[0].data.photos.length!==1)throw Error('Shared draft photo not saved')
-await page.goto(base+'/#/statistics');await page.getByRole('heading',{name:'工作统计',exact:true}).waitFor();await page.getByText('按网格',{exact:true}).waitFor()
-await page.screenshot({path:path.join(output,'statistics-mobile.png'),fullPage:true})
-if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1))throw Error('Mobile horizontal overflow')
-await page.goto(base+'/#/reports');await page.getByRole('heading',{name:'统计导出',exact:true}).waitFor();await page.getByLabel('选择第 1 条').check()
-const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'导出所选 1 条 Excel',exact:true}).click();const download=await downloadPromise;await download.saveAs(path.join(output,'勾选导出.xlsx'))
-await browser.close()
-const result={api:'passed',word:true,excel:true,compressedPhoto:true,sharedDraft:true,statistics:true,selectedExport:true,lanAddress:lan,externalRequests:external,pageErrors:errors,placeId:place.id,inspectionId:inspection.inspection.id}
-await fs.writeFile(path.join(output,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));if(errors.length||external.length)process.exitCode=1
+import { chromium } from 'playwright'
+
+const base = new URL(process.env.BASE_URL || process.env.COMMUNITY_TEST_URL || 'http://127.0.0.1:5199')
+const output = path.resolve(process.env.COMMUNITY_TEST_OUTPUT || '../work/checks')
+await fs.mkdir(output, { recursive: true })
+
+async function request(url, options) {
+  const response = await fetch(new URL(url, base), { signal: AbortSignal.timeout(30000), ...options })
+  if (!response.ok) throw new Error(`${url} returned ${response.status} ${await response.text()}`)
+  return response
+}
+async function api(url, body, method = 'POST') {
+  const response = await request(url, body === undefined ? {} : {
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  return response.status === 204 ? undefined : response.json()
+}
+async function officeFile(url, filename) {
+  const bytes = Buffer.from(await (await request(url)).arrayBuffer())
+  assert.equal(bytes.readUInt32LE(0), 0x04034b50, filename)
+  assert.ok(bytes.includes(Buffer.from(filename.endsWith('.docx') ? 'word/document.xml' : 'xl/workbook.xml')), filename)
+  await fs.writeFile(path.join(output, filename), bytes)
+}
+
+console.log('Creating a place with an active business, polygon and tags')
+const boot = await api('/api/bootstrap')
+assert.equal((await api('/api/points?pageSize=1')).total, 0, 'Use an empty test database')
+const grid = await api('/api/communities', { name: '功能检查网格', title: '功能检查网格' })
+const type = await api('/api/point-types', {
+  name: '沿街门面', fields: [{ id: 'features', type: 'tags', label: '经营特点', required: true }],
+})
+const purpose = (await api('/api/records/purpose-type')).find(item => item.name === '商店')
+assert.ok(purpose, 'Missing default shop purpose')
+const place = await api('/api/place-dossiers', {
+  point: {
+    name: '幸福路18号', communityId: grid.id, typeId: type.id, address: '幸福路18号',
+    frequency: 'monthly', extraValues: { features: '临街，零售 临街' },
+    shape: { type: 'Polygon', coordinates: [[88.892, 29.274], [88.894, 29.274], [88.894, 29.276], [88.892, 29.276], [88.892, 29.274]] },
+  },
+  uses: [{
+    parentId: '', name: '便民商店',
+    data: {
+      position: '一楼', purposeId: purpose.id, contact: '张某', phone: '', startDate: boot.today,
+      state: '使用中', endDate: '', notes: '', photoIds: [], values: { business: '日用品' },
+    },
+  }],
+})
+assert.equal(place.extraValues.features, '临街 零售')
+const [use] = await api(`/api/records/use?parentId=${place.id}`)
+assert.equal(use.data.purposeId, purpose.id)
+const feature = (await api('/api/map')).features.find(item => item.kind === 'point' && item.id === place.id)
+assert.equal(feature.shape.type, 'Polygon')
+assert.equal(feature.uses[0].id, use.id)
+const converted = await api('/api/map/coordinates?lon=88.893426&lat=29.274331&system=gcj02')
+assert.equal(converted.type, 'Point')
+assert.notEqual(converted.coordinates[0][0], 88.893426)
+const tag = await api('/api/tags', { name: '重点跟进' })
+await api(`/api/tags/point/${place.id}`, { tagIds: [tag.id], revision: 0 }, 'PUT')
+const tagged = await api(`/api/tags/${tag.id}/records`)
+assert.ok(tagged.some(row => row.kind === 'point' && row.id === place.id && row.name === place.name))
+
+console.log('Creating historical inspections and checking submission idempotency')
+const inspectionType = await api('/api/records/inspection-type', {
+  name: '现场巡查', parentId: '', data: { items: ['通道畅通'], fields: [] },
+})
+const common = { pointId: place.id, date: boot.today, inspector: '王某', inspectionTypeId: inspectionType.id }
+const input = {
+  ...common, result: 'issues', useId: use.id, submissionKey: 'smoke-inspection',
+  checklist: [{ name: '通道畅通', result: 'issues', notes: '有堆物' }],
+  issues: [{ description: '通道堆物', requirement: '清理通道', deadline: boot.today, responsibleUnit: '店主' }],
+}
+const inspection = await api('/api/inspections', input)
+const id = inspection.inspection.id
+assert.equal((await api('/api/inspections', input)).inspection.id, id)
+const incomplete = await api('/api/inspections', {
+  ...common, result: 'incomplete', incompleteReason: '二楼关门', submissionKey: 'smoke-incomplete',
+  checklist: [{ name: '通道畅通', result: 'unchecked', notes: '' }],
+})
+assert.equal(incomplete.inspection.rectifyStatus, 'incomplete')
+
+const browser = await chromium.launch({ headless: true })
+const context = await browser.newContext({
+  viewport: { width: 1440, height: 1000 }, acceptDownloads: true,
+  timezoneId: process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone,
+})
+const external = [], errors = []
+await context.route('**/*', route => {
+  const url = new URL(route.request().url())
+  if (url.origin !== base.origin && ['http:', 'https:'].includes(url.protocol)) {
+    external.push(url.href)
+    return route.abort()
+  }
+  return route.continue()
+})
+const page = await context.newPage()
+page.setDefaultTimeout(20000)
+page.on('pageerror', error => errors.push(error.message))
+page.on('response', response => {
+  if (response.status() >= 400 && new URL(response.url()).pathname.startsWith('/api/')) {
+    console.warn(`${response.status()} ${response.url()}`)
+  }
+})
+const navigate = route => page.goto(new URL('/#' + route, base).href)
+const screenshot = filename => page.screenshot({ path: path.join(output, filename), fullPage: true })
+const button = name => page.getByRole('button', { name, exact: true })
+async function submit(url, trigger) {
+  const [response] = await Promise.all([
+    page.waitForResponse(res => new URL(res.url()).pathname === url && res.request().method() === 'POST'),
+    trigger.click(),
+  ])
+  if (!response.ok()) throw new Error(`${url} returned ${response.status()} ${await response.text()}`)
+  return response.json()
+}
+async function mobileScreenshot(filename) {
+  await screenshot(filename)
+  const excess = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  assert.ok(excess <= 1, `${filename} overflows viewport by ${excess}px`)
+}
+async function batch(label, mode, notes) {
+  await button(label).click()
+  await page.locator('#batch-form textarea').first().fill(notes)
+  const result = await submit(`/api/inspections/${id}/${mode}`, page.getByTestId('batch-save'))
+  await page.locator('#batch-form').waitFor({ state: 'hidden' })
+  assert.equal(result.issues[0].status, mode === 'feedback' ? 'feedback' : 'closed')
+}
+
+try {
+  console.log('Checking the desktop map and place details')
+  await navigate('/map')
+  await page.getByTestId('map-workspace').waitFor()
+  await page.getByTestId('map-workspace').locator('canvas').first().waitFor({ state: 'attached' })
+  await screenshot('map-desktop.png')
+  await navigate(`/points/${place.id}`)
+  await page.getByRole('heading', { name: place.name, exact: true }).waitFor()
+  await page.locator('.use-row strong').filter({ hasText: use.name }).first().waitFor()
+  await screenshot('place-desktop.png')
+
+  console.log('Recording feedback and review in a mobile inspection')
+  await page.setViewportSize({ width: 390, height: 844 })
+  const params = new URLSearchParams({ pointId: place.id, typeId: inspectionType.id, useId: use.id, inspector: common.inspector })
+  await navigate('/inspections/new?' + params)
+  const history = page.getByTestId('inspection-history')
+  await history.getByText('通道堆物', { exact: true }).waitFor()
+  await mobileScreenshot('inspection-mobile.png')
+  await batch('记录整改反馈', 'feedback', '已清理')
+  await batch('复核通过', 'review', '现场确认已清理')
+  await history.getByText('历史未结问题 · 0 条', { exact: true }).waitFor()
+
+  console.log('Checking multiple problems, photo upload and draft isolation')
+  await page.locator('.check-item [role="combobox"]').first().click()
+  await page.getByRole('option', { name: '有问题', exact: true }).click()
+  await page.locator('.problem-form').first().waitFor()
+  await button('本项再登记一条问题').click()
+  await page.locator('.problem-form').nth(1).waitFor()
+  const site = page.locator('section.form-section').filter({ has: page.getByRole('heading', { name: '现场照片', exact: true }) })
+  await site.getByTestId('photo-file-input').setInputFiles(path.join(output, 'map-desktop.png'))
+  await site.getByTestId('photo-uploaded').waitFor({ timeout: 30000 })
+  const draft = await submit('/api/records/draft', button('存入草稿箱'))
+  assert.equal(draft.data.photos.length, 1)
+  assert.equal(draft.data.issues.length, 2)
+  assert.equal(draft.data.result, 'issues')
+  assert.equal(draft.data.scope.useId, use.id)
+  await navigate('/drafts')
+  await page.getByRole('heading', { name: '草稿箱', exact: true }).waitFor()
+  await navigate('/inspections/new?pointId=' + place.id)
+  await button('继续草稿').click()
+  await site.getByTestId('photo-uploaded').waitFor()
+  await page.locator('.problem-form').nth(1).waitFor()
+  const local = await page.evaluate(() => JSON.parse(localStorage.getItem('street-eco.inspection-draft.v2')).draft)
+  assert.equal(local.scope.useId, use.id)
+  assert.equal(local.photos[0].id, draft.data.photos[0].id)
+
+  console.log('Checking retained business history, statistics and exports')
+  await api(`/api/records/use/${use.id}`, {
+    name: use.name, parentId: place.id, data: { ...use.data, state: '已结束', endDate: boot.today }, revision: use.revision,
+  }, 'PUT')
+  const saved = await api(`/api/inspections/${id}`)
+  assert.equal(saved.inspection.useName, use.name)
+  assert.equal(saved.issues[0].status, 'closed')
+  assert.equal(saved.issues[0].reviewConclusion, '现场确认已清理')
+  const { total } = await api(`/api/statistics?communityId=${grid.id}&from=${boot.today}&to=${boot.today}`)
+  assert.deepEqual([total.inspections, total.incomplete, total.closed, total.checkedPlaces], [2, 1, 1, 1])
+  const selected = await api(`/api/reports/inspections?ids=${incomplete.inspection.id}`)
+  assert.deepEqual(selected.rows.map(row => row[0]), [incomplete.inspection.id])
+  for (const format of ['xlsx', 'docx']) {
+    await officeFile(`/api/reports/inspections/${format}`, `检查台账.${format}`)
+    await officeFile(`/api/reports/statistics/${format}`, `工作统计.${format}`)
+  }
+  await officeFile(`/api/points/${place.id}/export/record`, '场所档案.docx')
+  await officeFile(`/api/inspections/${id}/export/record`, '检查记录.docx')
+  await navigate('/statistics')
+  await page.getByRole('heading', { name: '工作统计', exact: true }).waitFor()
+  await page.getByText('按网格', { exact: true }).first().waitFor()
+  await mobileScreenshot('statistics-mobile.png')
+  await navigate('/reports?kind=inspections')
+  await page.getByRole('heading', { name: '统计导出', exact: true }).waitFor()
+  await page.getByLabel('选择第 1 条', { exact: true }).check()
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), button('导出所选 1 条 Excel').click(),
+  ])
+  await download.saveAs(path.join(output, '勾选导出.xlsx'))
+  assert.ok((await fs.readFile(path.join(output, '勾选导出.xlsx'))).includes(Buffer.from('xl/workbook.xml')))
+  assert.deepEqual(errors, [], 'Browser page errors')
+  assert.deepEqual(external, [], 'The browser attempted to reach external services')
+  const result = { api: 'passed', word: true, excel: true, compressedPhoto: true, sharedDraft: true, statistics: true,
+    selectedExport: true, tags: true, mobile: true, externalRequests: external, pageErrors: errors, placeId: place.id, inspectionId: id }
+  await fs.writeFile(path.join(output, 'result.json'), JSON.stringify(result, null, 2))
+  console.log(JSON.stringify(result))
+} catch (error) {
+  console.error('Failure at', page.url(), { errors, external })
+  await screenshot('failure.png').catch(() => {})
+  await fs.writeFile(path.join(output, 'failure.txt'), await page.locator('body').innerText().catch(() => ''))
+  throw error
+} finally {
+  await browser.close()
+}
