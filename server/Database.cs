@@ -147,6 +147,7 @@ public sealed partial class Store : IDisposable
                     phase TEXT NOT NULL CHECK(phase IN ('site','after','review','point','before','process','activity')),
                     relative_path TEXT NOT NULL UNIQUE, width INTEGER NOT NULL CHECK(width>0), height INTEGER NOT NULL CHECK(height>0),
                     uploaded_at TEXT NOT NULL, has_thumb INTEGER NOT NULL DEFAULT 0 CHECK(has_thumb IN (0,1)),
+                    site_photo_id TEXT REFERENCES photos(id) ON DELETE SET NULL,
                     CHECK((inspection_id IS NOT NULL)+(issue_id IS NOT NULL)+(point_id IS NOT NULL)+(activity_id IS NOT NULL) <= 1),
                     CHECK(action_id IS NULL OR issue_id IS NOT NULL),
                     CHECK(inspection_id IS NULL OR phase='site'),
@@ -161,7 +162,6 @@ public sealed partial class Store : IDisposable
             CREATE INDEX ix_issues_type ON issues(issue_type_id);
             CREATE INDEX ix_issues_inspection ON issues(inspection_id);
             CREATE INDEX ix_actions_issue ON issue_actions(issue_id);
-            ALTER TABLE photos ADD COLUMN site_photo_id TEXT REFERENCES photos(id) ON DELETE SET NULL;
             CREATE UNIQUE INDEX ix_photo_pair ON photos(action_id,site_photo_id) WHERE site_photo_id IS NOT NULL;
             CREATE INDEX ix_photos_inspection ON photos(inspection_id);
             CREATE INDEX ix_photos_issue ON photos(issue_id);
