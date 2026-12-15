@@ -24,13 +24,7 @@ public sealed partial class Store
             {
                 foreach (var item in validated)
                 {
-                    var actionId = NewId();
-                    AddAction(transaction, actionId, item.Issue.Id, "feedback", item.Date, item.Notes);
-                    using var update = Command("UPDATE issues SET status='feedback',feedback_date=$date,feedback_notes=$notes,review_date=NULL,review_conclusion='',closed_date=NULL WHERE id=$id;", transaction,
-                        ("$id", item.Issue.Id), ("$date", item.Date), ("$notes", item.Notes));
-                    update.ExecuteNonQuery();
-                    AttachPhotos(item.PhotoIds, "after", null, item.Issue.Id, transaction, actionId);
-                    SetPhotoPairs(item.Issue.Id, actionId, item.PhotoPairs, transaction);
+                    ApplyResolution(transaction, item.Issue.Id, "feedback", item.Date, item.Notes, item.PhotoIds, item.PhotoPairs);
                 }
                 transaction.Commit();
             }
@@ -58,18 +52,26 @@ public sealed partial class Store
             {
                 foreach (var item in validated)
                 {
-                    var actionId = NewId();
-                    AddAction(transaction, actionId, item.Issue.Id, "review", item.Date, item.Notes);
-                    using var update = Command("UPDATE issues SET status='closed',review_date=$date,review_conclusion=$notes,closed_date=$date WHERE id=$id;", transaction,
-                        ("$id", item.Issue.Id), ("$date", item.Date), ("$notes", item.Notes));
-                    update.ExecuteNonQuery();
-                    AttachPhotos(item.PhotoIds, "review", null, item.Issue.Id, transaction, actionId);
-                    SetPhotoPairs(item.Issue.Id, actionId, item.PhotoPairs, transaction);
+                    ApplyResolution(transaction, item.Issue.Id, "review", item.Date, item.Notes, item.PhotoIds, item.PhotoPairs);
                 }
                 transaction.Commit();
             }
             return GetInspectionDetail(inspectionId);
         }
+    }
+
+    private void ApplyResolution(SqliteTransaction tx, string issueId, string kind, string date, string notes,
+        string[]? photoIds, PhotoPair[]? pairs)
+    {
+        var actionId = NewId();
+        AddAction(tx, actionId, issueId, kind, date, notes);
+        using var update = Command(kind == "feedback"
+            ? "UPDATE issues SET status='feedback',feedback_date=$date,feedback_notes=$notes,review_date=NULL,review_conclusion='',closed_date=NULL WHERE id=$id;"
+            : "UPDATE issues SET status='closed',review_date=$date,review_conclusion=$notes,closed_date=$date WHERE id=$id;",
+            tx, ("$id", issueId), ("$date", date), ("$notes", notes));
+        update.ExecuteNonQuery();
+        AttachPhotos(photoIds, kind == "feedback" ? "after" : "review", null, issueId, tx, actionId);
+        SetPhotoPairs(issueId, actionId, pairs, tx);
     }
 
     private static void ValidateBatchIds(string?[] ids)

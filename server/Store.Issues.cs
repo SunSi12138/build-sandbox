@@ -226,6 +226,13 @@ public sealed partial class Store
         }
     }
 
+    private void ApplyReturn(SqliteTransaction tx, string id, string date, string reason)
+    {
+        AddAction(tx, NewId(), id, "return", date, reason);
+        using var update = Command("UPDATE issues SET status='pending',feedback_date=NULL,feedback_notes='',review_date=NULL,review_conclusion='',closed_date=NULL WHERE id=$id;", tx, ("$id", id));
+        update.ExecuteNonQuery();
+    }
+
     public IssueDetailDto ReturnIssue(string id, ReturnIssueRequest request)
     {
         lock (_gate)
@@ -237,10 +244,7 @@ public sealed partial class Store
             if (reason.Length == 0) reason = "退回继续整改。";
             using (var transaction = _db.BeginTransaction())
             {
-                using (var action = Command("INSERT INTO issue_actions(id,issue_id,kind,action_date,notes) VALUES($id,$issue,'return',$date,$notes);", transaction,
-                    ("$id", NewId()), ("$issue", id), ("$date", Today), ("$notes", reason))) action.ExecuteNonQuery();
-                // Historical actions and their photos remain; the current round starts clean.
-                using (var update = Command("UPDATE issues SET status='pending',feedback_date=NULL,feedback_notes='',review_date=NULL,review_conclusion='',closed_date=NULL WHERE id=$id;", transaction, ("$id", id))) update.ExecuteNonQuery();
+                ApplyReturn(transaction, id, Today, reason);
                 transaction.Commit();
             }
             return GetIssueDetail(id);

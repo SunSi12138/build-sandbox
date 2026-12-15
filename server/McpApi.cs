@@ -350,7 +350,7 @@ internal sealed class McpApi
             if (!Flag(a, "confirm")) throw new ApiException(400, "批量删除需要用户明确确认。");
             _store.DeletePoints(OptionalIds(a, "ids") ?? throw new ApiException(400, "缺少点位 ID。")); return Ok();
         }, """{"ids":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":100},"confirm":{"type":"boolean","const":true}}""", ["ids", "confirm"], write: true, destructive: true);
-        Create("create_inspection", "新增排查，可在 issues 中同步登记多个问题；result 为 normal 或 issues。选择已有 pointId 或 newPoint。", _store.CreateInspection, Json.InspectionCreateRequest, Json.InspectionDetailDto);
+        Create("create_inspection", "新增排查。result 为 normal 或 issues；pointId 和 newPoint 二选一。已有点位可传 previousActions，逐项填 issueId、kind（pending 记入备注、feedback 反馈、review 复核、return 退回）、notes 和可选照片。与排查同日、同一事务。", _store.CreateInspection, Json.InspectionCreateRequest, Json.InspectionDetailDto);
         Edit("update_inspection", "编辑排查日期、人员、来源、编号、备注、现场照片；photoIds 省略时保留。", _store.UpdateInspection, Json.InspectionUpdateRequest, Json.InspectionDetailDto);
         Edit("reassign_inspection_point", "更换排查关联点位，服务端同步相关快照和问题。", _store.ReassignInspectionPoint, Json.PointReassignRequest, Json.InspectionDetailDto);
         Delete("delete_inspection", "删除排查及其问题、办理记录和照片，必须经用户明确确认。", _store.DeleteInspection);

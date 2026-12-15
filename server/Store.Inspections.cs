@@ -162,6 +162,29 @@ public sealed partial class Store
             if (inputIssues.Any(issue => issue is null)) throw new ApiException(400, "问题列表中不能包含空项。");
             if (inputIssues.Length > 50) throw new ApiException(400, "单次排查最多登记 50 条问题。");
             var notes = Text(request.Notes, "排查备注", 8000);
+            var previous = request.PreviousActions ?? [];
+            if (previous.Length != 0) ValidateBatchIds(previous.Select(a => a?.IssueId).ToArray());
+            // Resolve all existing issues under the store lock, before the write transaction.
+            foreach (var item in previous)
+            {
+                var issue = GetIssue(item.IssueId);
+                if (issue.PointId != request.PointId) throw new ApiException(400, "历史问题不属于当前点位。");
+                var expected = item.Kind switch
+                {
+                    "pending" or "feedback" => "pending", "review" or "return" => "feedback",
+                    _ => throw new ApiException(400, "历史问题操作类型无效。")
+                };
+                if (issue.Status != expected) throw new ApiException(409, "历史问题状态已变化，请重新查询。");
+                _ = ActionDate(date, issue.FeedbackDate ?? issue.InspectionDate, "办理日期");
+                if (item.Kind is "pending" or "return" && (item.PhotoIds is not null || item.PhotoPairs is not null))
+                    throw new ApiException(400, "仅反馈和复核可绑定照片。");
+                if (item.Kind == "pending")
+                {
+                    var note = Text(item.Notes, "跟进说明", 8000);
+                    var line = $"{issue.InspectionDate} 排查问题仍未处理：{issue.Description}" + (note.Length > 0 ? $"（{note}）" : "");
+                    notes = Text(notes.Length == 0 ? line : notes + "\n" + line, "排查备注", 8000);
+                }
+            }
             var noticeNumber = Text(request.NoticeNumber, "通知单编号", 100);
             var inspectionId = NewId();
             if (request.Source is not ("routine" or "matter" or "other")) throw new ApiException(400, "排查来源无效。");
@@ -196,6 +219,13 @@ public sealed partial class Store
                         ("$deadline", issue.Deadline), ("$unit", issue.ResponsibleUnit))) insertIssue.ExecuteNonQuery();
                     ReplaceMatterLinks("issue", issueId, issue.MatterIds ?? (matterIds.Length == 1 ? matterIds : []), transaction);
                     AttachPhotos(issue.PhotoIds, "site", null, issueId, transaction);
+                }
+                foreach (var item in previous)
+                {
+                    if (item.Kind == "pending") continue;
+                    var message = Text(item.Notes, "历史问题办理说明", 8000, true);
+                    if (item.Kind == "return") ApplyReturn(transaction, item.IssueId, date, message);
+                    else ApplyResolution(transaction, item.IssueId, item.Kind, date, message, item.PhotoIds, item.PhotoPairs);
                 }
                 transaction.Commit();
             }
