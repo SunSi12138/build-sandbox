@@ -150,6 +150,9 @@ public sealed partial class Store : IDisposable
             CREATE INDEX ix_photos_campaign ON photos(campaign_id);
             CREATE INDEX ix_campaigns_date ON campaigns(campaign_date,community_id,type_id);
             CREATE INDEX ix_campaigns_point_date ON campaigns(point_id,campaign_date);
+            CREATE INDEX ix_points_name ON points(name COLLATE NOCASE);
+            CREATE INDEX ix_points_address ON points(address COLLATE NOCASE);
+            CREATE INDEX ix_points_latitude ON points(latitude);
             CREATE INDEX ix_points_temporary ON points(temporary,disabled);
             PRAGMA application_id=1128745299;
             PRAGMA user_version=8;
