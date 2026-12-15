@@ -138,7 +138,26 @@ try {
   await navigate(`/points/${place.id}`)
   await page.getByRole('heading', { name: place.name, exact: true }).waitFor()
   await page.locator('.use-row strong').filter({ hasText: use.name }).first().waitFor()
+  await page.getByTestId('tags-point').getByText('重点跟进', { exact: true }).waitFor()
+  const files = '/api/points/' + place.id + '/attachments'
+  const uploaded = page.waitForResponse(r => new URL(r.url()).pathname === files && r.request().method() === 'POST')
+  await page.locator('section').filter({ has: page.getByRole('heading', { name: '档案附件', exact: true }) })
+    .locator('input[type=file][accept*=".pdf"]').first().setInputFiles({ name: '资料.txt', mimeType: 'text/plain', buffer: Buffer.from('社区档案') })
+  const response = await uploaded
+  assert.equal(response.status(), 201, 'attachment upload')
+  const file = await response.json()
+  assert.equal(await (await request(files + '/' + file.id)).text(), '社区档案')
+  await page.getByText('资料.txt', { exact: false }).first().waitFor()
   await screenshot('place-desktop.png')
+  await page.getByTestId('tags-point').getByText('重点跟进', { exact: true }).click()
+  await page.getByRole('link').filter({ hasText: place.name }).first().waitFor()
+  await navigate('/settings?tab=access')
+  await page.getByTestId('listen-trigger').waitFor()
+  await page.locator('.sidebar-nav-link[href*="/map"]').click()
+  await page.getByTestId('map-workspace').waitFor()
+  await page.locator('.sidebar-nav-link[href*="/settings"]').click()
+  await page.getByTestId('listen-trigger').waitFor()
+  assert.match(page.url(), /tab=access/)
 
   console.log('Recording feedback and review in a mobile inspection')
   await page.setViewportSize({ width: 390, height: 844 })
@@ -189,6 +208,7 @@ try {
   assert.deepEqual(selected.rows.map(row => row[0]), [incomplete.inspection.id])
   for (const format of ['xlsx', 'docx']) {
     await officeFile(`/api/reports/inspections/${format}`, `检查台账.${format}`)
+    await officeFile(`/api/reports/work/${format}`, `综合工作报告.${format}`)
     await officeFile(`/api/reports/statistics/${format}`, `工作统计.${format}`)
   }
   await officeFile(`/api/points/${place.id}/export/record`, '场所档案.docx')
