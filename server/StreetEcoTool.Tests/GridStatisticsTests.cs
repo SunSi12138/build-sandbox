@@ -148,4 +148,25 @@ public sealed class GridStatisticsTests
         Assert.Equal(4, issues.Total);
         Assert.Single(issues.Rows);
     }
+
+    [Fact]
+    public void DashboardKeepsFullCountsButCapsSamplesAndHonorsReferenceDate()
+    {
+        using var env = new V2Environment();
+        using var store = env.Open();
+        var place = env.CreatePoint(store);
+        for (int i = 0; i < 9; i++)
+        {
+            store.SavePoint(null, new($"周查{i}", place.CommunityId, place.TypeId, "地址", Frequency: "weekly"));
+            store.CreateInspection(new(place.Id, Store.Today, "张三", "issues", Issues: [new("堆积", "清理", Store.Today)]));
+        }
+        var dashboard = store.GetDashboard();
+        Assert.Equal(9, dashboard.DueSoon.Count);
+        Assert.Equal(8, dashboard.DueSoon.Items.Length);
+        Assert.Equal(5, dashboard.Todos!.Length);
+        Assert.Equal(store.ListPoints(new(Missed: true)).Total, dashboard.MissedInspections.Count);
+        Assert.Equal(5, dashboard.MissedInspections.Items.Length);
+        var tomorrow = DateOnly.ParseExact(Store.Today, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture).AddDays(1);
+        Assert.Equal(9, store.GetDashboard(tomorrow).Overdue.Count);
+    }
 }

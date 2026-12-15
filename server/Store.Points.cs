@@ -16,13 +16,16 @@ public sealed partial class Store
         (SELECT COUNT(*) FROM community_history h WHERE h.kind='point' AND h.record_id=p.id),p.color,p.extra_values,p.field_snapshot
         FROM points p JOIN communities c ON c.id=p.community_id JOIN point_types t ON t.id=p.type_id
         """;
+    private const string MissedPointsSql = """
+        p.disabled=0 AND p.temporary=0 AND p.frequency<>'irregular' AND NOT EXISTS (
+            SELECT 1 FROM active_inspections n WHERE n.point_id=p.id AND n.result<>'incomplete' AND n.inspection_date<=$today
+            AND n.inspection_date >= CASE p.frequency WHEN 'weekly' THEN $week WHEN 'monthly' THEN $month WHEN 'quarterly' THEN $quarter END)
+        """;
     private const string PointWhere = $"""
         WHERE ($q='' OR p.name LIKE $like OR p.address LIKE $like OR p.contact LIKE $like)
         AND {PointGridFilter} AND ($type='' OR p.type_id=$type)
         AND ($disabled='all' OR p.disabled=$inactive) AND ($temporary='all' OR p.temporary=$isTemporary)
-        AND ($missed=0 OR (p.disabled=0 AND p.temporary=0 AND p.frequency<>'irregular' AND NOT EXISTS (
-            SELECT 1 FROM active_inspections n WHERE n.point_id=p.id AND n.result<>'incomplete' AND n.inspection_date<=$today
-            AND n.inspection_date >= CASE p.frequency WHEN 'weekly' THEN $week WHEN 'monthly' THEN $month WHEN 'quarterly' THEN $quarter END)))
+        AND ($missed=0 OR ({MissedPointsSql}))
         """;
 
     private static PointDto ReadPoint(SqliteDataReader row) => new(row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3),

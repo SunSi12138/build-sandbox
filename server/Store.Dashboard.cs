@@ -10,22 +10,53 @@ public sealed partial class Store
         {
             var date = asOf ?? DateOnly.FromDateTime(DateTime.Today);
             var today = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            var openIssues = ReadIssueList("WHERE x.status<>'closed' ORDER BY x.deadline,x.rowid;", today, []);
-            var overdue = openIssues.Where(issue => ReminderRules.IsOverdue(DateOnly.ParseExact(issue.Deadline, "yyyy-MM-dd", CultureInfo.InvariantCulture), issue.Status, date)).ToArray();
-            var soon = openIssues.Where(issue => ReminderRules.IsDueSoon(DateOnly.ParseExact(issue.Deadline, "yyyy-MM-dd", CultureInfo.InvariantCulture), issue.Status, date)).ToArray();
-            var awaiting = openIssues.Where(issue => ReminderRules.IsAwaitingReview(issue.Status)).ToArray();
+            var through = date.AddDays(3).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            int overdue, soon, awaiting;
+            using (var count = Command("""
+                SELECT COUNT(*) FILTER (WHERE deadline<$today),
+                    COUNT(*) FILTER (WHERE deadline BETWEEN $today AND $through),
+                    COUNT(*) FILTER (WHERE status='feedback')
+                FROM active_issues WHERE status<>'closed'
+                """, null, ("$today", today), ("$through", through)))
+            using (var row = count.ExecuteReader())
+            {
+                row.Read();
+                overdue = row.GetInt32(0);
+                soon = row.GetInt32(1);
+                awaiting = row.GetInt32(2);
+            }
+            IssueReminderGroupDto Reminders(int count, string condition) =>
+                new(count, count == 0 ? [] : ReadIssueList("WHERE x.status<>'closed' AND " + condition +
+                    " ORDER BY x.deadline,x.rowid LIMIT 8;", today, [("$through", through)]));
+
+            (string Name, object? Value)[] dates = [
+                ("$today", today),
+                ("$week", ReminderRules.PeriodStart("weekly", date)!.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+                ("$month", ReminderRules.PeriodStart("monthly", date)!.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+                ("$quarter", ReminderRules.PeriodStart("quarterly", date)!.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+            ];
+            int missed;
+            using (var count = Command("SELECT COUNT(*) FROM points p WHERE " + MissedPointsSql, null, dates))
+                missed = Convert.ToInt32(count.ExecuteScalar());
             var points = new List<PointDto>();
-            using (var command = Command(PointSelect + " WHERE p.disabled=0 AND p.temporary=0 AND p.frequency<>'irregular' ORDER BY p.name,p.rowid;", null, ("$today", today)))
+            using (var command = Command(PointSelect + " WHERE " + MissedPointsSql + " ORDER BY p.name,p.rowid LIMIT 5;", null, dates))
             using (var rows = command.ExecuteReader())
                 while (rows.Read()) points.Add(ReadPoint(rows));
-            var missed = points.Where(point => ReminderRules.NeedsInspection(point.Frequency, point.Disabled,
-                point.LastInspectionDate is null ? null : DateOnly.ParseExact(point.LastInspectionDate, "yyyy-MM-dd", CultureInfo.InvariantCulture), date, point.Temporary)).ToArray();
-            var active = ReadInspectionList("WHERE EXISTS(SELECT 1 FROM active_issues x WHERE x.inspection_id=n.id AND x.status<>'closed') ORDER BY n.inspection_date DESC,n.rowid DESC;", [], today);
-            var todo = active.OrderBy(item => item.OverdueCount > 0 ? 0 : soon.Any(issue => issue.InspectionId == item.Id) ? 1 : item.RectifyStatus == "feedback" ? 2 : 3)
-                .ThenBy(item => item.NearestDeadline, StringComparer.Ordinal).Take(5).ToArray();
+
+            var todo = ReadInspectionList("""
+                JOIN (
+                    SELECT inspection_id, MIN(deadline) AS nearest,
+                        COUNT(*) FILTER (WHERE status='pending') AS pending
+                    FROM active_issues WHERE status<>'closed' GROUP BY inspection_id
+                ) reminder ON reminder.inspection_id=n.id
+                ORDER BY CASE WHEN reminder.nearest<$today THEN 0 WHEN reminder.nearest<=$through THEN 1
+                    WHEN reminder.pending=0 THEN 2 ELSE 3 END,
+                    reminder.nearest,n.inspection_date DESC,n.rowid DESC LIMIT 5
+                """, [("$through", through)], today);
             var recent = ReadInspectionList("ORDER BY n.inspection_date DESC,n.rowid DESC LIMIT 5;", [], today);
-            return new(today, new(overdue.Length, overdue.Take(8).ToArray()), new(soon.Length, soon.Take(8).ToArray()),
-                new(awaiting.Length, awaiting.Take(8).ToArray()), new(missed.Length, missed.Take(5).ToArray()), todo, recent);
+            return new(today, Reminders(overdue, "x.deadline<$today"),
+                Reminders(soon, "x.deadline BETWEEN $today AND $through"), Reminders(awaiting, "x.status='feedback'"),
+                new(missed, [.. points]), todo, recent);
         }
     }
 
