@@ -60,7 +60,7 @@ onBeforeRouteUpdate((to,from)=>{
 const editingTarget=ref<MapFeature|null>(null),sketching=ref(false)
 function mayLeaveUse(){if(usePanel.value?.busy)return false;return !usePanel.value?.dirty||window.confirm('使用情况尚未保存，放弃修改吗？')}
 function mayLeaveMap(){
-  if(!mayLeaveUse())return false
+  if(saving.value || !mayLeaveUse())return false
   if(pending.value||sketching.value||editingTarget.value){
     if(!window.confirm('地图位置或边界尚未保存，确定放弃草图吗？'))return false
     cancelGeometry()
@@ -198,7 +198,40 @@ async function load() {
     }
   }
 }
-async function choose(item:MapFeature,focus=true,confirmed=false,updateRoute=true){if(!confirmed&&!mayLeaveUse())return;closeSpatial();if(updateRoute)void router.replace({query:{...route.query,place:item.kind==='point'?item.id:undefined}});const request=++selectionSequence;searchResults.value=false;filterOpen.value=false;selected.value=item;detail.value=null;uses.value=[];useOpen.value=false;inspectionId.value='';mobilePane.value='place';error.value='';if(focus)canvas.value?.focus(item.shape);if(item.kind!=='point')return;try{const [place,records]=await Promise.all([$fetch<PointDetailDto>(`/api/points/${item.id}`),$fetch<CommunityRecord<UseData>[]>('/api/records/use',{query:{parentId:item.id,all:true}})]);if(request!==selectionSequence)return;detail.value=place;uses.value=records;const active=records.filter(x=>!x.archived&&x.data.state!=='已结束');if(active.length===1){useId.value=active[0]!.id;useOpen.value=true}}catch(e){if(request===selectionSequence)error.value=errorMessage(e)}}
+async function choose(item: MapFeature, focus = true, confirmed = false, updateRoute = true) {
+  if (!confirmed && !mayLeaveUse()) return false
+  closeSpatial()
+  const request = ++selectionSequence
+  if (updateRoute) void router.replace({ query: { ...route.query, place: item.kind === 'point' ? item.id : undefined } })
+  searchResults.value = filterOpen.value = layerOpen.value = false
+  selected.value = item
+  detail.value = null
+  uses.value = []
+  useOpen.value = false
+  inspectionId.value = ''
+  mobilePane.value = 'place'
+  error.value = ''
+  if (focus) canvas.value?.focus(item.shape)
+  if (item.kind !== 'point') return true
+  try {
+    const [place, records] = await Promise.all([
+      $fetch<PointDetailDto>(`/api/points/${item.id}`),
+      $fetch<CommunityRecord<UseData>[]>('/api/records/use', { query: { parentId: item.id, all: true } })
+    ])
+    if (request !== selectionSequence) return false
+    detail.value = place
+    uses.value = records
+    const active = records.filter(x => !x.archived && x.data.state !== '已结束')
+    if (active.length === 1) {
+      useId.value = active[0]!.id
+      useOpen.value = true
+    }
+    return true
+  } catch (e) {
+    if (request === selectionSequence) error.value = errorMessage(e)
+    return false
+  }
+}
 function clearPlaceSelection(){++selectionSequence;selected.value=null;detail.value=null;uses.value=[];useOpen.value=false;inspectionId.value=''}
 function closePlace(){if(!mayLeaveUse())return;void router.replace({query:{...route.query,place:undefined}});clearPlaceSelection()}
 function openUse(record:CommunityRecord<UseData>|null){if(!mayLeaveUse())return;useId.value=record?.id??'';useOpen.value=true;mobilePane.value='use'}
@@ -209,8 +242,7 @@ async function refreshSelection() {
   if (request !== selectionSequence) return false
   const fresh = mapState.value.features.find(x => x.id === feature.id && x.kind === feature.kind)
   if (!fresh) return false
-  await choose(fresh, false, true, false)
-  return request + 1 === selectionSequence
+  return choose(fresh, false, true, false)
 }
 async function useSaved(record: CommunityRecord<UseData>) {
   if (!await refreshSelection()) return
@@ -243,11 +275,35 @@ async function saveShape(kind: string, id: string, revision: number) {
   finally { saving.value = false }
 }
 function newPlace(){editingPoint.value=null;editor.value=true}
-async function created(point:PointDto){cancelGeometry();await load();const feature=mapState.value.features.find(x=>x.kind==='point'&&x.id===point.id);if(feature)await choose(feature)}
+async function created(point: PointDto) {
+  const request = selectionSequence
+  cancelGeometry()
+  await load()
+  if (selectionSequence !== request) return
+  const feature = mapState.value.features.find(x => x.kind === 'point' && x.id === point.id)
+  if (feature) await choose(feature)
+}
 function editShape(){if(selected.value&&mayLeaveUse()){editingTarget.value=selected.value;canvas.value?.edit(selected.value.shape);useOpen.value=false;inspectionId.value=''}}
 function gridChanged(){closePlace();const feature=mapState.value.features.find(x=>x.kind==='grid'&&x.id===filter.grid);if(feature&&!pending.value)canvas.value?.focus(feature.shape)}
-async function gridCreated(grid:{id:string}){cancelGeometry();await load();filter.grid=grid.id;showGridBoundaries.value=true;gridChanged()}
-async function editFeature(item:MapFeature){if(!mayLeaveUse())return;await choose(item,false,true);editingTarget.value=item;if(item.kind==='grid'){filter.grid=item.id;showGridBoundaries.value=true}canvas.value?.edit(item.shape)}
+async function gridCreated(grid: { id: string }) {
+  const request = selectionSequence
+  cancelGeometry()
+  await load()
+  if (selectionSequence !== request) return
+  filter.grid = grid.id
+  showGridBoundaries.value = true
+  gridChanged()
+}
+async function editFeature(item: MapFeature) {
+  if (!await choose(item, false)) return
+  if (pending.value || sketching.value || selected.value?.id !== item.id) return
+  editingTarget.value = item
+  if (item.kind === 'grid') {
+    filter.grid = item.id
+    showGridBoundaries.value = true
+  }
+  canvas.value?.edit(item.shape)
+}
 function reloadMapLayers(layers: MapState['layers']) {
   mapState.value.layers = layers.map(layer => ({ ...layer, enabled: localLayerVisibility.value[layer.id] ?? layer.enabled }))
 }
@@ -311,7 +367,7 @@ useHead({title:'社区地图'})
 <template>
   <PointsList v-if="listMode" embedded @view-map="switchMode('map')" />
   <div v-else class="community-map" :class="{'panes-open':selected&&!pending,'spatial-open':spatialOpen}" data-testid="map-workspace">
-    <OfflineMap ref="canvas" v-model="pending" :topic="topic" :features="filtered" :layers="mapState.layers" :selected-id="selected?.id" :focus-padding="focusPadding" immersive :load-depth="loadDepth" :export-features="exportFeatures" height="100%" @choose="choose" @edit="editFeature" @begin="beginDrawing" @sketching="sketching=$event" :editable="!spatialOpen && !usePanel?.dirty && !usePanel?.busy"
+    <OfflineMap ref="canvas" v-model="pending" :topic="topic" :features="filtered" :layers="mapState.layers" :selected-id="selected?.id" :focus-padding="focusPadding" immersive :load-depth="loadDepth" :export-features="exportFeatures" height="100%" @choose="choose" @edit="editFeature" @begin="beginDrawing" @sketching="sketching=$event" :editable="!spatialOpen && !saving && !usePanel?.dirty && !usePanel?.busy"
       :highlighted-ids="spatialPanel?.highlightedIds" @tool-result="showSpatialResult" @tool-cancel="clearSpatial" @ready="mapReady=true" @reload-layers="reloadMapLayers" />
     <div class="map-search floating">
       <div class="flex gap-2">
@@ -395,11 +451,11 @@ useHead({title:'社区地图'})
     <PointEditor v-model:open="editor" :point="editingPoint" :initial-coordinates="pendingCoordinates" :initial-shape="pending" @saved="created" />
     <UModal v-model:open="exportOpen" title="导出地图" :dismissible="!exporting" :close="!exporting">
       <template #body><div class="space-y-3">
-        <UFormField label="地图标题"><UInput v-model="exportTitle" maxlength="48" placeholder="留空隐藏标题" class="w-full" :disabled="exporting" /></UFormField>
+        <UFormField label="地图标题"><UInput v-model="exportTitle" maxlength="48" placeholder="留空使用默认标题" class="w-full" :disabled="exporting" /></UFormField>
         <div class="field-grid"><UFormField label="倍率"><UInput v-model.number="exportScale" type="number" min="1" max="8" step="1" class="w-full" :disabled="exporting" /></UFormField><UFormField label="分区"><UInput v-model.number="exportPartitions" type="number" min="1" max="8" step="1" class="w-full" :disabled="exporting" /></UFormField></div>
         <p>分辨率：{{ exportResolution[0] }} × {{ exportResolution[1] }}；预计主画布内存约 {{ Math.ceil(exportResolution[0]*exportResolution[1]*4/1048576) }} MiB</p><p v-if="exporting" role="status">已完成 {{ exportProgress }} / {{ exportTotal }} 个分区</p>
         <div class="space-y-2"><UCheckbox v-for="layer in mapState.layers" :key="layer.id" :model-value="exportLayerIds.includes(layer.id)" :label="layer.name" :disabled="exporting" @update:model-value="value=>toggleExportLayer(layer.id,!!value)" /></div>
-        <div class="space-y-2"><UCheckbox v-model="exportAll" label="全部场所（忽略当前筛选）" :disabled="exporting" /><p data-testid="map-export-count" class="text-sm text-muted">将导出 {{ exportPointCount }} 个场所{{ exportAll?'（全部）':'（当前筛选）' }}</p></div><div class="flex flex-wrap gap-4"><UCheckbox v-model="exportMarkers" label="场所标记" :disabled="exporting" /><UCheckbox v-model="exportGrids" label="网格区域" :disabled="exporting" /></div>
+        <div class="space-y-2"><UCheckbox v-model="exportAll" label="全部场所（忽略当前筛选）" :disabled="exporting" /><p data-testid="map-export-count" class="text-sm text-muted">匹配 {{ exportPointCount }} 个场所{{ exportAll?'（全部）':'（当前筛选）' }}，仅导出当前视野中的标记。</p></div><div class="flex flex-wrap gap-4"><UCheckbox v-model="exportMarkers" label="场所标记" :disabled="exporting" /><UCheckbox v-model="exportGrids" label="网格区域" :disabled="exporting" /></div>
         <UAlert v-if="exportError" :description="exportError" color="error" />
       </div></template>
       <template #footer><UButton :label="exporting?'取消导出':'取消'" color="neutral" variant="outline" @click="cancelExport" /><UButton label="导出 PNG" :loading="exporting" :disabled="exporting" @click="exportMap" /></template>
