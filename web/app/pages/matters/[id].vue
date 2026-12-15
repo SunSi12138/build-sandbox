@@ -3,7 +3,7 @@ import type { MatterDetailDto } from '~/types/api'
 import { errorMessage, todayLocal, statusLabel } from '~/utils/format'
 import { matterActions, matterOutcomes, matterSourceLabel, matterStatusLabel, matterOutcomeLabel, matterActionLabel } from '~/utils/matters'
 const route = useRoute(), id = computed(() => String(route.params.id)), { bootstrap, load: loadBootstrap } = useAppData()
-const back = computed(() => { const value = String(route.query.returnTo ?? ''); return /^\/points\/[0-9a-f]{32}(?:\?.*)?$/.test(value) ? value : '/matters' })
+const back = computed(() => { const value = String(route.query.returnTo ?? ''); return /^\/matters(?:\?|$)/.test(value) || /^\/points\/[0-9a-f]{32}(?:\?.*)?$/.test(value) ? value : '/matters' })
 const detail = ref<MatterDetailDto | null>(null), loading = ref(true), error = ref(''), actionError = ref(''), actionOpen = ref(false), saving = ref(false), deleteOpen = ref(false)
 const action = reactive({ kind: 'note', date: todayLocal(), handler: '', notes: '', outcome: '' })
 useHead({ title: () => detail.value?.matter.title ?? '事项详情' })

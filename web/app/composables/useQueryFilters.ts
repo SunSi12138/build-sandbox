@@ -28,6 +28,15 @@ export function useQueryFilters() {
       }
     })
   }
+  const lastTab = useState<Record<string, string>>('tabLocations', () => ({}))
+  onBeforeRouteLeave((_to, from) => {
+    clearTimeout(timer)
+    if (pending.q !== undefined) {
+      lastTab.value[from.path.replace(/\/$/, '')] = router.resolve({
+        path: from.path, query: { ...from.query, q: pending.q || undefined, page: undefined },
+      }).fullPath
+    }
+  })
   onBeforeRouteUpdate(() => { if (!updating) { clearTimeout(timer); for (const key of Object.keys(pending)) delete pending[key] } })
   watch(() => route.path, () => { clearTimeout(timer); for (const key of Object.keys(pending)) delete pending[key] })
   onBeforeUnmount(() => clearTimeout(timer))

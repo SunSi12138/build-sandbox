@@ -12,6 +12,12 @@ const links = [
   { to: '/activities', label: '活动记录', short: '活动', icon: 'i-lucide-calendar-days' },
   { to: '/settings', label: '工具设置', short: '设置', icon: 'i-lucide-settings' }
 ]
+// Only tab links restore a list. Deep links and explicit filter resets retain their own query.
+const lastTab = useState<Record<string, string>>('tabLocations', () => ({}))
+watch(() => route.fullPath, fullPath => {
+  const path = route.path.replace(/\/$/, '') || '/'
+  if (links.some(link => link.to === path)) lastTab.value[path] = fullPath
+}, { immediate: true })
 function active(path: string) { return path === '/' ? route.path === '/' : route.path.startsWith(path) }
 function refreshOnReturn() { if (document.visibilityState === 'visible') void load().catch(() => {}) }
 function skipToContent() { document.getElementById('main-content')?.focus() }
@@ -26,14 +32,14 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', refreshOn
       <NuxtLink to="/" class="brand" aria-label="街道生态环保首页"><UIcon name="i-lucide-leaf" /><strong>街道生态环保</strong></NuxtLink>
       <nav class="sidebar-nav" aria-label="主导航">
         <UTooltip v-for="item in links" :key="item.to" :text="item.label" :content="{ side: 'right' }">
-          <NuxtLink :to="item.to" class="sidebar-nav-link" :class="{ 'is-active': active(item.to) }" :aria-label="item.label" :aria-current="active(item.to) ? 'page' : undefined"><UIcon :name="item.icon" /><span class="sidebar-nav-label">{{ item.label }}</span></NuxtLink>
+          <NuxtLink :to="lastTab[item.to] || item.to" class="sidebar-nav-link" :class="{ 'is-active': active(item.to) }" :aria-label="item.label" :aria-current="active(item.to) ? 'page' : undefined"><UIcon :name="item.icon" /><span class="sidebar-nav-label">{{ item.label }}</span></NuxtLink>
         </UTooltip>
       </nav>
       <p class="sidebar-street">{{ bootstrap?.settings.streetName }}</p>
     </aside>
     <div class="main-shell" :class="{ 'has-background-map': mapExpanded }"><div id="main-map-layer" class="main-map-layer" /><main id="main-content" class="workspace-content" tabindex="-1"><slot /></main></div>
     <nav v-if="!formPage" class="mobile-tabs" aria-label="底部主导航">
-      <NuxtLink v-for="item in links" :key="item.to" :to="item.to" class="mobile-tab" :class="{ 'is-active': active(item.to) }" :aria-current="active(item.to) ? 'page' : undefined"><UIcon :name="item.icon" /><span>{{ item.short }}</span></NuxtLink>
+      <NuxtLink v-for="item in links" :key="item.to" :to="lastTab[item.to] || item.to" class="mobile-tab" :class="{ 'is-active': active(item.to) }" :aria-current="active(item.to) ? 'page' : undefined"><UIcon :name="item.icon" /><span>{{ item.short }}</span></NuxtLink>
     </nav>
   </div>
 </template>

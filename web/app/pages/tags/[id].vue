@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import type { TagDto, PageDto } from '~/types/api'
 import { errorMessage } from '~/utils/format'
-const route = useRoute(), id = computed(() => String(route.params.id)), active = ref('matters'), name = ref('标签记录')
-const rows = ref<{ id: string; title: string; subtitle: string; path: string }[]>([]), counts = ref<Record<string, number>>({}), page = ref(1), total = ref(0)
+const route = useRoute(), id = computed(() => String(route.params.id)), name = ref('标签记录')
+const rows = ref<{ id: string; title: string; subtitle: string; path: string }[]>([]), counts = ref<Record<string, number>>({}), total = ref(0)
 const metadataBusy = ref(false), rowsBusy = ref(false), metadataError = ref(''), rowsError = ref('')
 const metadataRequest = useLatestRequest(), rowsRequest = useLatestRequest()
 const kinds = ['matters', 'points', 'inspections', 'activities'] as const
+const router = useRouter()
+const active = computed({
+  get: () => kinds.find(kind => kind === route.query.tab) ?? 'matters',
+  set: (tab: string) => { void router.replace({ query: { ...route.query, tab } }) },
+})
+const page = computed({
+  get: () => Math.max(1, parseInt(String(route.query[active.value + 'Page']), 10) || 1),
+  set: (number: number) => { void router.replace({ query: { ...route.query, [active.value + 'Page']: number > 1 ? number : undefined } }) },
+})
 const tabs = computed(() => [{ label: `事项 ${counts.value.matters ?? ''}`, value: 'matters' }, { label: `点位 ${counts.value.points ?? ''}`, value: 'points' }, { label: `排查 ${counts.value.inspections ?? ''}`, value: 'inspections' }, { label: `活动 ${counts.value.activities ?? ''}`, value: 'activities' }])
 function filters(kind: string, tagId: string) { return { tagId: [tagId], ...(kind === 'points' ? { temporary: 'all', disabled: 'all' } : {}) } }
 async function loadMetadata() {
@@ -36,7 +45,6 @@ async function loadRows() {
   finally { if (request.isCurrent()) rowsBusy.value = false }
 }
 function refresh() { void loadMetadata(); void loadRows() }
-watch([id, active], () => { page.value = 1 })
 watch(id, loadMetadata, { immediate: true })
 watch([id, active, page], loadRows, { immediate: true })
 useHead({ title: () => name.value })
