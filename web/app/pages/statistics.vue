@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const tabLocations = useState<Record<string,string>>('tabLocations', () => ({}))
 import { errorMessage, todayLocal as today } from '~/utils/format'
 import { downloadWord } from '~/utils/wordDownload'
 
@@ -77,7 +78,7 @@ onBeforeUnmount(() => { sequence++ })
 
 <template>
   <div class="page-stack">
-    <PageHeader title="工作统计" back="/reports" />
+    <PageHeader title="工作统计" :back="tabLocations['/reports'] ?? '/reports'" />
     <section class="panel panel-body space-y-3">
       <div class="field-grid">
         <UFormField label="开始日期"><UInput v-model="from" type="date" class="w-full" /></UFormField>

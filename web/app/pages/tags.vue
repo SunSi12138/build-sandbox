@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const tabLocations = useState<Record<string,string>>('tabLocations', () => ({}))
 import { errorMessage, queryText } from '~/utils/format'
 type Entry = { kind: 'point'|'inspection'|'campaign'|'issue'|'use'; id: string; name: string; parentId: string }
 const labels = { point: '场所', inspection: '检查', campaign: '整治', issue: '问题', use: '使用记录' }
@@ -36,7 +37,7 @@ watch(selected, refresh)
 </script>
 <template>
   <div class="space-y-4">
-    <PageHeader title="标签与关联" back="/settings" centered />
+    <PageHeader title="标签与关联" :back="tabLocations['/settings'] ?? '/settings'" centered />
     <section class="panel panel-body space-y-3">
       <UInput v-model="search" class="w-full" aria-label="搜索标签" placeholder="搜索标签" icon="i-lucide-search" />
       <div class="flex flex-wrap gap-2">

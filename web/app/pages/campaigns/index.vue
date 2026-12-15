@@ -84,7 +84,7 @@ watch(() => route.fullPath, load, { immediate: true })
           class="desktop-only"
           @click="exportOpen = true"
         /><UButton
-          to="/campaigns/new"
+          :to="{ path: '/campaigns/new', query: { returnTo: route.fullPath } }"
           icon="i-lucide-plus"
           class="header-action"
           data-testid="campaign-new"
@@ -212,7 +212,7 @@ watch(() => route.fullPath, load, { immediate: true })
       ></template>
       <div v-else class="panel">
         <EmptyState title="暂无整治记录"
-          ><UButton to="/campaigns/new" label="新增整治"
+          ><UButton :to="{ path: '/campaigns/new', query: { returnTo: route.fullPath } }" label="新增整治"
         /></EmptyState></div
     ></PageState>
     <LedgerExport

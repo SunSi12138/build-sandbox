@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const tabLocations = useState<Record<string,string>>('tabLocations', () => ({}))
 import { errorMessage } from '~/utils/format'
 import { downloadWord } from '~/utils/wordDownload'
 interface Report { title: string; scope: string; headers: string[]; rows: string[][]; total:number; page:number; pageSize:number }
@@ -69,7 +70,7 @@ const communityIdOption=useAllOption(communityId)
 const statusOption=useAllOption(status)
 </script>
 <template>
-  <div class="page-stack"><PageHeader title="统计导出"><UButton to="/statistics" label="工作统计" variant="outline" /></PageHeader>
+  <div class="page-stack"><PageHeader title="统计导出"><UButton :to="tabLocations['/statistics'] ?? '/statistics'" label="工作统计" variant="outline" /></PageHeader>
     <div class="panel panel-body space-y-3">
       <div class="flex gap-2 flex-wrap"><UButton v-for="item in kinds" :key="item.value" :label="item.label" :variant="kind===item.value?'solid':'outline'" :disabled="exporting" @click="kind=item.value" /></div>
       <div class="field-grid"><UFormField label="网格（含下级）"><USelect v-model="communityIdOption" :items="grids" class="w-full" /></UFormField><UFormField label="状态"><USelect v-model="statusOption" :items="statuses" class="w-full" /></UFormField>

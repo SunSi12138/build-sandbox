@@ -16,7 +16,7 @@ const links = [
 const lastTab = useState<Record<string,string>>('tabLocations', () => ({}))
 watch(() => route.fullPath, value => {
   const path = route.path.replace(/\/$/, '') || '/'
-  if (links.some(link => link.to === path)) lastTab.value[path] = value
+  if (links.some(link => link.to === path) || path === '/statistics' || path === '/tags') lastTab.value[path] = value
 }, { immediate: true })
 function active(path: string) {
   const groups:Record<string,string[]>= {'/map':['/points'], '/settings':['/catalogs','/imports','/management','/archive','/tags'], '/inspections':['/plans','/drafts','/reminders'], '/reports':['/statistics']}
