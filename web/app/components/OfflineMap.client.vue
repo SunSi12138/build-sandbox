@@ -25,11 +25,12 @@ import type { MapLibreLayer } from '@geoblocks/ol-maplibre-layer'
 import TileState from 'ol/TileState'
 import { createMvtStyle } from '~/utils/mvtStyle'
 import { Draw, Modify, Snap, DragRotate, defaults as defaultInteractions } from 'ol/interaction'
-import { fromLonLat, toLonLat } from 'ol/proj'
+import { fromLonLat, getPointResolution, toLonLat } from 'ol/proj'
 import { Fill, Stroke, Style, Circle, Text } from 'ol/style'
 import { configureDeepRaster, rasterPreload, readMapView, type SavedMapView } from '~/utils/mapRendering'
 import 'ol/ol.css'
-import { mapSymbol, type MapTopic } from '~/utils/mapTopics'
+import { drawMapDetails } from '~/utils/mapExport'
+import { mapLegend, mapSymbol, mapTopics, type MapTopic } from '~/utils/mapTopics'
 import type { GeoShape, MapFeature, MapLayer } from '~/types/community'
 
 const props = withDefaults(defineProps<{ topic?: MapTopic; highlightedIds?: string[]; features?: MapFeature[]; layers?: MapLayer[]; editable?: boolean; selectedId?: string; height?: string; immersive?: boolean; focusPadding?: number[]; loadDepth?: number; exportFeatures?: MapFeature[] }>(), { topic: 'base', highlightedIds: () => [], features: () => [], layers: () => [], editable: true, height: '65vh' })
@@ -565,7 +566,7 @@ function composite(target: HTMLCanvasElement, host: HTMLElement) {
 }
 async function exportImage(options: {
   scale: number; partitions: number; layerIds: string[]; markers: boolean; grids: boolean
-  signal?: AbortSignal; onProgress?: (done: number, total: number) => void
+  title?: string; signal?: AbortSignal; onProgress?: (done: number, total: number) => void
 }) {
   if (!map) throw new Error('地图尚未加载')
   const liveMap = map
@@ -618,7 +619,26 @@ async function exportImage(options: {
   const selectedLayers = props.layers.filter(x => options.layerIds.includes(x.id)).sort((a, b) => a.sortOrder - b.sortOrder)
   const tileLoads = new Map(selectedLayers.map(layer => [layer.id, { success: 0, error: 0, requested: 0 }]))
   const printTopic = props.topic
-  const selectedFeatures = (props.exportFeatures ?? props.features).filter(x => !x.disabled && (x.kind === 'grid' ? options.grids : options.markers))
+  const title = options.title?.trim() || (printTopic === 'base' || !options.markers
+    ? '社区地图' : mapTopics.find(x => x.value === printTopic)?.label ?? '社区地图')
+  const metersPerPixel = getPointResolution(view.getProjection(), resolution / scale, origin, 'm')
+  const printBounds = [
+    origin[0]! - midX * resolution, origin[1]! - midY * resolution,
+    origin[0]! + midX * resolution, origin[1]! + midY * resolution,
+  ]
+  const selectedFeatures: Feature<Geometry>[] = []
+  const legendRecords: MapFeature[] = []
+  for (const item of props.exportFeatures ?? props.features) {
+    if (item.disabled || !(item.kind === 'grid' ? options.grids : options.markers)) continue
+    const g = geometry(toRaw(item.shape))
+    // Clip against the actual rotated page, not just its bounding rectangle.
+    const pageGeometry = rotation ? g.clone() : g
+    if (rotation) pageGeometry.rotate(-rotation, origin)
+    if (!pageGeometry.intersectsExtent(printBounds)) continue
+    selectedFeatures.push(new Feature<Geometry>({ geometry: g, record: item }))
+    legendRecords.push(item)
+  }
+  const legend = mapLegend(printTopic, legendRecords)
   const total = partitions * partitions
   options.onProgress?.(0, total)
   const result = document.createElement('canvas')
@@ -660,7 +680,7 @@ async function exportImage(options: {
   try {
     // Reuse one map and the same tile sources/feature index for all N² pieces.
     const featureSource = new VectorSource<Feature<Geometry>>()
-    featureSource.addFeatures(selectedFeatures.map(item => new Feature({geometry:geometry(item.shape),record:item})))
+    featureSource.addFeatures(selectedFeatures)
     host.style.width = partWidth + 'px'
     host.style.height = partHeight + 'px'
     const exportView = new View({projection:view.getProjection(),center:mapCenterForPixel(0,0),resolution:resolution/scale,rotation})
@@ -767,6 +787,7 @@ async function exportImage(options: {
   if(missing.length&&!window.confirm('底图不完整：\n'+missing.join('\n')+'\n是否仍导出已成功渲染的部分？'))
     throw new Error('已取消缺失底图的导出，请检查图层目录或覆盖范围')
   checkCanceled()
+  drawMapDetails(context, { title, legend, rotation, metersPerPixel, scale })
   const blob=await new Promise<Blob>((resolve,reject)=>result.toBlob(value=>value?resolve(value):reject(new Error('地图图片生成失败')),'image/png'))
   const url=URL.createObjectURL(blob)
   const anchor=document.createElement('a')
