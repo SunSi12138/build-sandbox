@@ -1,4 +1,4 @@
-import type { GeoShape } from '../types/community'
+import type { GeoShape, MapFeature } from '../types/community'
 
 export type SpatialTool = 'box' | 'polygon' | 'line' | 'area'
 export interface SpatialResult { kind: SpatialTool, coordinates: number[][] }
@@ -104,4 +104,38 @@ export function prepareMapArea(paths: Ring[]) {
     })
   }
   return { intersects, covers }
+}
+
+// Check each available ancestor as well as the assigned grid. A missing
+// boundary cannot be treated as proof that a place is outside that grid.
+export function auditGridCoverage(
+  places: MapFeature[],
+  grids: MapFeature[],
+  hierarchy: { id: string, parentId?: string | null }[]
+) {
+  const parents = new Map(hierarchy.map(item => [item.id, item.parentId]))
+  const boundaries = new Map(grids.map(item => [item.id, item]))
+  const prepared = new Map<string, ReturnType<typeof prepareMapArea>>()
+  const outside: { place: MapFeature, grids: string[] }[] = []
+  const missing = new Set<string>()
+  for (const place of places) {
+    const crossed: string[] = []
+    const seen = new Set<string>()
+    for (let id: string | undefined | null = place.communityId; id && !seen.has(id); id = parents.get(id)) {
+      seen.add(id)
+      const boundary = boundaries.get(id)
+      if (!boundary) {
+        if (id === place.communityId) missing.add(id)
+        continue
+      }
+      let area = prepared.get(id)
+      if (!area) {
+        area = prepareMapArea(mapAreas(boundary.shape))
+        prepared.set(id, area)
+      }
+      if (!area.covers(place.shape)) crossed.push(boundary.name)
+    }
+    if (crossed.length) outside.push({ place, grids: crossed })
+  }
+  return { outside, missing }
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { measureMapPath, prepareMapArea } from '../app/utils/mapGeometry.ts'
+import { auditGridCoverage, measureMapPath, prepareMapArea } from '../app/utils/mapGeometry.ts'
 
 const square = (x, y, size) => [[x,y],[x+size,y],[x+size,y+size],[x,y+size],[x,y]]
 const point = (x, y) => ({ type: 'Point', coordinates: [[x,y]] })
@@ -40,4 +40,28 @@ test('distance uses great-circle metres and closed paths report perimeter and sq
   assert.ok(Math.abs(result.length - 444763) < 2)
   assert.deepEqual(result, measureMapPath(ring.slice(1), true))
   assert.ok(Math.abs(result.area - measureMapPath(ring.reverse(), true).area) < 1)
+})
+
+test('grid checks include known ancestors without flagging missing boundaries or looping on broken parent links', () => {
+  const grids = [
+    { id:'child', name:'Child', shape:polygon(square(0,0,3)) },
+    { id:'parent', name:'Parent', shape:polygon(square(0,0,2)) }
+  ]
+  const hierarchy = [
+    { id:'child', parentId:'parent' },
+    { id:'parent', parentId:'child' },
+    { id:'unknown' }
+  ]
+  const places = [
+    { communityId:'child', shape:point(1,1) },
+    { communityId:'child', shape:point(2.5,1) },
+    { communityId:'child', shape:point(4,4) },
+    { communityId:'unknown', shape:point(1,1) }
+  ]
+  const { outside, missing } = auditGridCoverage(places, grids, hierarchy)
+  assert.deepEqual(outside, [
+    { place:places[1], grids:['Parent'] },
+    { place:places[2], grids:['Child','Parent'] }
+  ])
+  assert.deepEqual([...missing], ['unknown'])
 })
