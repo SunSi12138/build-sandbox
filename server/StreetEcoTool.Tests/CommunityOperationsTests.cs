@@ -5,6 +5,25 @@ namespace StreetEcoTool.Tests;
 public sealed class CommunityOperationsTests
 {
     [Fact]
+    public void TagAssociationsAreAtomicVersionedAndRemovedOnDelete()
+    {
+        using var env = new V2Environment();
+        using var store = env.Open();
+        var p = env.CreatePoint(store);
+        var tag = store.CreateTag(" 商户 ");
+        Assert.Equal(tag, store.CreateTag("商户"));
+        var result = store.SaveTags("point", p.Id, new([tag.Id, tag.Id], 0));
+        Assert.Single(result.Tags);
+        Assert.Equal(p.Id, Assert.Single(store.TaggedRecords(tag.Id)).Id);
+        Assert.Throws<ApiException>(() => store.SaveTags("point", p.Id, new([], 0)));
+        Assert.Throws<ApiException>(() => store.SaveTags("point", p.Id, new(["unknown"], result.Revision)));
+        Assert.Equal(tag, Assert.Single(store.RecordTags("point", p.Id).Tags));
+        store.DeletePoint(p.Id);
+        Assert.Empty(store.TaggedRecords(tag.Id));
+        V2Environment.AssertForeignKeys(store.DatabasePath);
+    }
+
+    [Fact]
     public void StaleGridBatchRollsBackAllPlacesAndHistory()
     {
         using var env = new V2Environment();

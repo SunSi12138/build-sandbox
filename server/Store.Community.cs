@@ -17,6 +17,34 @@ public sealed partial class Store
               updated_at TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN(0,1)));
             CREATE INDEX ix_community_records_parent ON community_records(kind,parent_id,archived);
             CREATE UNIQUE INDEX ix_draft_submission ON community_records(json_extract(body,'$.submissionKey')) WHERE kind='draft';
+            CREATE TABLE community_tags(id TEXT PRIMARY KEY,name TEXT NOT NULL COLLATE NOCASE UNIQUE);
+            CREATE TABLE record_tag_sets(kind TEXT NOT NULL,record_id TEXT NOT NULL,revision INTEGER NOT NULL,
+              PRIMARY KEY(kind,record_id));
+            CREATE TABLE record_tags(kind TEXT NOT NULL,record_id TEXT NOT NULL,tag_id TEXT NOT NULL REFERENCES community_tags(id),
+              FOREIGN KEY(kind,record_id) REFERENCES record_tag_sets(kind,record_id) ON DELETE CASCADE,
+              PRIMARY KEY(kind,record_id,tag_id));
+            CREATE INDEX ix_tag_records ON record_tags(tag_id);
+            CREATE VIEW tagged_records(kind,id,name,parent_id) AS
+              SELECT 'point',id,name,'' FROM points UNION ALL
+              SELECT 'inspection',id,point_name||' · '||inspection_date,point_id FROM inspections UNION ALL
+              SELECT 'issue',id,description,inspection_id FROM issues UNION ALL
+              SELECT 'campaign',id,name,point_id FROM campaigns UNION ALL
+              SELECT 'use',id,name,parent_id FROM community_records WHERE kind='use';
+            CREATE TRIGGER clear_point_tags AFTER DELETE ON points BEGIN
+              DELETE FROM record_tag_sets WHERE kind='point' AND record_id=OLD.id;
+            END;
+            CREATE TRIGGER clear_inspection_tags AFTER DELETE ON inspections BEGIN
+              DELETE FROM record_tag_sets WHERE kind='inspection' AND record_id=OLD.id;
+            END;
+            CREATE TRIGGER clear_issue_tags AFTER DELETE ON issues BEGIN
+              DELETE FROM record_tag_sets WHERE kind='issue' AND record_id=OLD.id;
+            END;
+            CREATE TRIGGER clear_campaign_tags AFTER DELETE ON campaigns BEGIN
+              DELETE FROM record_tag_sets WHERE kind='campaign' AND record_id=OLD.id;
+            END;
+            CREATE TRIGGER clear_use_tags AFTER DELETE ON community_records BEGIN
+              DELETE FROM record_tag_sets WHERE kind='use' AND record_id=OLD.id;
+            END;
             CREATE TABLE record_photos (
               record_id TEXT NOT NULL REFERENCES community_records(id),
               photo_id TEXT NOT NULL UNIQUE REFERENCES photos(id), active INTEGER NOT NULL DEFAULT 1,

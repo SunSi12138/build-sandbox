@@ -109,6 +109,12 @@ public sealed partial class Store
             }
             using var transaction = _db.BeginTransaction();
             using (var move = Command("""
+                INSERT INTO record_tag_sets(kind,record_id,revision)
+                  SELECT 'point',$target,1 WHERE EXISTS(SELECT 1 FROM record_tags WHERE kind='point' AND record_id=$source)
+                  ON CONFLICT(kind,record_id) DO UPDATE SET revision=revision+1;
+                INSERT OR IGNORE INTO record_tags(kind,record_id,tag_id)
+                  SELECT 'point',$target,tag_id FROM record_tags WHERE kind='point' AND record_id=$source;
+                DELETE FROM record_tag_sets WHERE kind='point' AND record_id=$source;
                 UPDATE inspections SET point_id=$target WHERE point_id=$source;
                 UPDATE campaigns SET point_id=$target WHERE point_id=$source;
                 UPDATE photos SET point_id=$target WHERE point_id=$source AND id NOT IN (

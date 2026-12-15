@@ -86,7 +86,7 @@ onMounted(() => { void fetchSettings() })
       </div>
       <SettingsMapLayers v-else-if="active === 'map'" />
       <SettingsBackups v-else-if="active === 'backup'" @restored="afterRestore" />
-      <details class="panel panel-body"><summary class="cursor-pointer">资料管理</summary><div class="flex gap-3 flex-wrap mt-3"><UButton to="/management" label="重复资料合并" variant="outline" /><UButton to="/archive" label="作废记录与恢复" variant="outline" /></div></details>
+      <details class="panel panel-body"><summary class="cursor-pointer">资料管理</summary><div class="flex gap-3 flex-wrap mt-3"><UButton to="/tags" label="标签与关联" variant="outline" /><UButton to="/management" label="重复资料合并" variant="outline" /><UButton to="/archive" label="作废记录与恢复" variant="outline" /></div></details>
     </template>
   </div>
 </template>

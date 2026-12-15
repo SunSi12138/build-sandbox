@@ -321,6 +321,10 @@ public sealed partial class Store
     // contract. LIMIT 0 checks column existence without loading user data.
     private static readonly string[] RequiredSchemaQueries =
     [
+        "SELECT id,name FROM community_tags LIMIT 0;",
+        "SELECT kind,record_id,revision FROM record_tag_sets LIMIT 0;",
+        "SELECT kind,record_id,tag_id FROM record_tags LIMIT 0;",
+        "SELECT kind,id,name,parent_id FROM tagged_records LIMIT 0;",
         "SELECT voided,void_reason FROM inspections LIMIT 0;",
         "SELECT voided,void_reason FROM issues LIMIT 0;",
         "SELECT id FROM active_inspections LIMIT 0;",
