@@ -7,7 +7,7 @@ using System.Xml.Linq;
 namespace StreetEcoTool;
 public sealed record ReportSection(string Title, string[] Headers, string[][] Rows);
 public sealed record ReportDto(string Title, string Scope, string[] Headers, string[][] Rows, ReportSection[]? Sections = null);
-public sealed record ReportQuery(string Kind, string From = "", string To = "", string CommunityId = "", string Status = "", string Search = "", string TypeId = "", string PlanId = "", string[]? Ids = null);
+public sealed record ReportQuery(string Kind, string From = "", string To = "", string CommunityId = "", string Status = "", string Search = "", string TypeId = "", string PlanId = "", string[]? Ids = null, string Temporary = "");
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(ReportDto))]
 public partial class ReportJsonContext : JsonSerializerContext;
@@ -21,6 +21,7 @@ public sealed partial class Store
             var from = string.IsNullOrEmpty(query.From) ? "0001-01-01" : DateText(query.From, "开始日期");
             var to = string.IsNullOrEmpty(query.To) ? "9999-12-31" : DateText(query.To, "结束日期");
             CheckDateRange(from, to);
+            if (query.Ids is { Length: > 200 }) throw new ApiException(400, "一次最多选择 200 条，请缩小查询范围。");
             var rows = new List<string[]>();
             string title; string[] headers;
             ReportSection[]? sections = null;
@@ -59,14 +60,25 @@ public sealed partial class Store
             }
             else if (query.Kind == "places")
             {
-                title = "场所台账"; headers = ["编号", "名称", "网格", "场所形态", "地址", "联系人", "电话", "状态"];
-                for (var page = 1; ; page++)
-                {
-                    var data = ListPoints(new(Q: query.Search, CommunityId: query.CommunityId, TypeId: query.TypeId, Disabled: query.Status is "true" or "false" ? query.Status : "all", Page: page, PageSize: 200, Temporary: "false"));
-                    rows.AddRange(data.Items.Select(x => new[] { x.Id, x.Name, x.CommunityName, x.TypeName, x.Address, x.Contact, x.Phone, x.Disabled ? "已停用" : "使用中" }));
-                    if (page * data.PageSize >= data.Total) break;
-                }
-                scope = "当前场所资料；" + scope;
+                title = "场所台账"; headers = ["编号", "名称", "网格", "场所形态", "地址", "联系人", "电话", "状态", "性质"];
+                var temporary = query.Temporary.Length > 0 ? query.Temporary : query.Ids is { Length: > 0 } ? "all" : "false";
+                if (temporary is not ("all" or "true" or "false")) throw new ApiException(400, "场所性质筛选无效。");
+                var q = Text(query.Search, "搜索内容", 200);
+                using var command = Command($"""
+                    SELECT p.id,p.name,c.name,t.name,p.address,p.contact,p.phone,p.disabled,p.temporary
+                    FROM points p JOIN communities c ON c.id=p.community_id JOIN point_types t ON t.id=p.type_id
+                    WHERE {PointGridFilter} AND ($type='' OR p.type_id=$type)
+                        AND ($inactive=-1 OR p.disabled=$inactive) AND ($temporary=-1 OR p.temporary=$temporary)
+                        AND ($q='' OR p.name LIKE $like OR p.address LIKE $like OR p.contact LIKE $like)
+                    """ + LedgerPointSql(query.Ids?.Length ?? 0, "p.id") + " ORDER BY p.name COLLATE NOCASE,p.rowid;", null,
+                    [("$community", query.CommunityId), ("$type", query.TypeId), ("$q", q), ("$like", "%" + q + "%"),
+                     ("$inactive", query.Status == "true" ? 1 : query.Status == "false" ? 0 : -1),
+                     ("$temporary", temporary == "all" ? -1 : temporary == "true" ? 1 : 0), .. LedgerPointParameters(query.Ids)]);
+                using var reader = command.ExecuteReader();
+                while (reader.Read()) rows.Add([reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+                    reader.GetString(4), reader.GetString(5), reader.GetString(6), reader.GetInt32(7) == 1 ? "已停用" : "使用中",
+                    reader.GetInt32(8) == 1 ? "临时" : "常态"]);
+                scope = (temporary == "all" ? "全部场所" : temporary == "true" ? "临时场所" : "常态场所") + "；" + scope;
             }
             else if (query.Kind == "uses")
             {
@@ -134,7 +146,6 @@ public sealed partial class Store
             if (query.Ids is { Length: > 0 })
             {
                 if (query.Kind == "statistics") throw new ApiException(400, "统计表按查询条件整体导出，不支持逐行勾选。");
-                if (query.Ids.Length > 200) throw new ApiException(400, "一次最多选择 200 条，请缩小查询范围。");
                 var ids = query.Ids.ToHashSet(StringComparer.Ordinal);
                 rows = rows.Where(x => ids.Contains(x[0])).ToList();
                 scope += $"；已勾选 {rows.Count} 条";
@@ -154,7 +165,7 @@ public sealed partial class Store
     private static string ReportStatus(string s) => s switch { "" or "all" => "全部", "pending" => "待整改", "feedback" => "待复查", "closed" => "已完成", "overdue" => "已超期", "true" => "已停用", "false" => "使用中", "normal" => "未发现问题", "issues" => "发现问题", "incomplete" => "未完成检查", _ => s };
     public void MapReportApi(WebApplication app)
     {
-        static ReportQuery Query(HttpContext c) => new(c.Request.RouteValues["kind"]!.ToString()!, c.Request.Query["from"].ToString(), c.Request.Query["to"].ToString(),c.Request.Query["communityId"].ToString(),c.Request.Query["status"].ToString(),c.Request.Query["q"].ToString(),c.Request.Query["typeId"].ToString(),c.Request.Query["planId"].ToString(), c.Request.Query["ids"].ToString().Split(',', StringSplitOptions.RemoveEmptyEntries));
+        static ReportQuery Query(HttpContext c) => new(c.Request.RouteValues["kind"]!.ToString()!, c.Request.Query["from"].ToString(), c.Request.Query["to"].ToString(),c.Request.Query["communityId"].ToString(),c.Request.Query["status"].ToString(),c.Request.Query["q"].ToString(),c.Request.Query["typeId"].ToString(),c.Request.Query["planId"].ToString(), c.Request.Query["ids"].ToString().Split(',', StringSplitOptions.RemoveEmptyEntries), c.Request.Query["temporary"].ToString());
         RequestDelegate preview = c => Api.Write(c, GetReport(Query(c)), ReportJsonContext.Default.ReportDto);
         RequestDelegate download = async c =>
         {

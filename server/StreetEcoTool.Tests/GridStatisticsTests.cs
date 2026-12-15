@@ -35,4 +35,21 @@ public sealed class GridStatisticsTests
             Assert.Empty(store.GetReport(new(kind, CommunityId: "unknown")).Rows);
         }
     }
+
+    [Fact]
+    public void SelectedPlacesIncludeTemporaryLocationsUnlessExplicitlyFiltered()
+    {
+        using var env = new V2Environment();
+        using var store = env.Open();
+        var place = env.CreatePoint(store);
+        var inspection = store.CreateInspection(new(null, Store.Today, "张三", "normal",
+            NewPoint: new("临时地点", place.CommunityId, place.TypeId, "测试地址")));
+        var id = inspection.Inspection.PointId;
+        Assert.Single(store.GetReport(new("places")).Rows);
+        Assert.Equal(2, store.GetReport(new("places", Temporary: "all")).Rows.Length);
+        var selected = Assert.Single(store.GetReport(new("places", Ids: [id])).Rows);
+        Assert.Equal(id, selected[0]);
+        Assert.Equal("临时", selected[^1]);
+        Assert.Empty(store.GetReport(new("places", Ids: [id], Temporary: "false")).Rows);
+    }
 }
