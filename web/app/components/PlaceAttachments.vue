@@ -58,7 +58,7 @@ onBeforeUnmount(() => { generation++ })
 </script>
 <template>
   <section class="panel">
-    <header class="panel-header flex items-center justify-between gap-2">
+    <header class="panel-head">
       <h2 class="section-title">档案附件</h2>
       <input ref="picker" type="file" class="hidden" multiple accept=".pdf,.docx,.xlsx,.txt,.jpg,.jpeg,.png" @change="upload">
       <UButton icon="i-lucide-upload" label="上传附件" variant="outline" size="sm" :loading="busy" @click="picker?.click()" />
