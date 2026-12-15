@@ -20,7 +20,7 @@ public sealed partial class Store
                 if (issue.InspectionId != inspectionId) throw new ApiException(400, "所选问题不属于本次排查。");
                 if (issue.Status != "pending") throw new ApiException(409, "所选问题当前不是待整改状态，请刷新后重试。");
                 return (Issue: issue, Date: ActionDate(request.Date, issue.InspectionDate, "反馈日期"),
-                    Notes: Text(item.Notes, "整改情况", 8000, true), item.PhotoIds);
+                    Notes: Text(item.Notes, "整改情况", 8000, true), item.PhotoIds, item.PhotoPairs);
             }).ToArray();
             using (var transaction = _db.BeginTransaction())
             {
@@ -32,6 +32,7 @@ public sealed partial class Store
                         ("$id", item.Issue.Id), ("$date", item.Date), ("$notes", item.Notes));
                     update.ExecuteNonQuery();
                     AttachPhotos(item.PhotoIds, "after", null, item.Issue.Id, transaction, actionId);
+                    SetPhotoPairs(item.Issue.Id, actionId, item.PhotoPairs, transaction);
                 }
                 transaction.Commit();
             }
@@ -55,7 +56,7 @@ public sealed partial class Store
                 if (issue.InspectionId != inspectionId) throw new ApiException(400, "所选问题不属于本次排查。");
                 if (issue.Status != "feedback") throw new ApiException(409, "所选问题尚未反馈，请刷新后重试。");
                 return (Issue: issue, Date: ActionDate(request.Date, issue.FeedbackDate ?? issue.InspectionDate, "复查日期"),
-                    Notes: Text(item.Conclusion, "复查结论", 8000, true), item.PhotoIds);
+                    Notes: Text(item.Conclusion, "复查结论", 8000, true), item.PhotoIds, item.PhotoPairs);
             }).ToArray();
             using (var transaction = _db.BeginTransaction())
             {
@@ -67,6 +68,7 @@ public sealed partial class Store
                         ("$id", item.Issue.Id), ("$date", item.Date), ("$notes", item.Notes));
                     update.ExecuteNonQuery();
                     AttachPhotos(item.PhotoIds, "review", null, item.Issue.Id, transaction, actionId);
+                    SetPhotoPairs(item.Issue.Id, actionId, item.PhotoPairs, transaction);
                 }
                 transaction.Commit();
             }

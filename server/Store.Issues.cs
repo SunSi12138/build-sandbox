@@ -131,7 +131,7 @@ public sealed partial class Store
         lock (_gate)
         {
             var issue = GetIssue(id);
-            RecordInspectionFeedback(issue.InspectionId, new(request.Date, [new(id, request.Notes, request.PhotoIds, request.Revision)]));
+            RecordInspectionFeedback(issue.InspectionId, new(request.Date, [new(id, request.Notes, request.PhotoIds, request.Revision, request.PhotoPairs)]));
             return GetIssueDetail(id);
         }
     }
@@ -141,7 +141,7 @@ public sealed partial class Store
         lock (_gate)
         {
             var issue = GetIssue(id);
-            ReviewInspection(issue.InspectionId, new(request.Date, [new(id, request.Conclusion, request.PhotoIds, request.Revision)]));
+            ReviewInspection(issue.InspectionId, new(request.Date, [new(id, request.Conclusion, request.PhotoIds, request.Revision, request.PhotoPairs)]));
             return GetIssueDetail(id);
         }
     }
