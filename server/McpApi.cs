@@ -440,6 +440,9 @@ internal sealed class McpApi
             Word(_store.ExportActivityLedgerWord(Text(a, "from"), Text(a, "to"), OptionalText(a, "communityId"), OptionalText(a, "typeId"), Flag(a, "includePhotos"), a.ContainsKey("query") ? Query(a, Json.ActivityQuery) : null)),
             ActivityLedgerFields, ["from", "to"], Json.ActivityQuery, "query");
 
+        Add("batch_update_tags", "同类记录批量改标签。kind 为 point、inspection、activity 或 matter，ids 最多 100 项，operation 为 add、remove 或 replace。replace 配合空 tagIds 清空。整批提交。",
+            a => Result(_store.UpdateTagsBatch(Body(a, Json.BatchTagsRequest)), Json.BatchTagsResult),
+            required: ["body"], payload: Json.BatchTagsRequest, write: true, destructive: true);
         return tools.OrderBy(tool => tool.ProtocolTool.Name, StringComparer.Ordinal).ToArray();
     }
 }

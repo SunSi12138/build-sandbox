@@ -78,4 +78,6 @@ namespace StreetEcoTool;
 [JsonSerializable(typeof(ActivityQuery))]
 [JsonSerializable(typeof(MatterQuery))]
 [JsonSerializable(typeof(CampaignQuery))]
+[JsonSerializable(typeof(BatchTagsRequest))]
+[JsonSerializable(typeof(BatchTagsResult))]
 public partial class AppJsonContext : JsonSerializerContext;

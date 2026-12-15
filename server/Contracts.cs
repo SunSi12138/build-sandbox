@@ -129,3 +129,6 @@ public sealed record MatterRelationsRequest(string[]? TagIds = null, string[]? P
     string[]? InspectionIds = null, string[]? ActivityIds = null);
 public sealed record RecordRelationsRequest(string[]? TagIds = null, string[]? MatterIds = null,
     string[]? PointIds = null, string[]? InspectionIds = null, string[]? ActivityIds = null);
+
+public sealed record BatchTagsRequest(string Kind, string[] Ids, string Operation, string[] TagIds);
+public sealed record BatchTagsResult(int Updated);
