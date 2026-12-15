@@ -37,7 +37,8 @@ public sealed class CurrentSchemaTests
     }
 
     [Theory]
-    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(6)]
     [InlineData(2)]
     [InlineData(4)]
     [InlineData(0)]

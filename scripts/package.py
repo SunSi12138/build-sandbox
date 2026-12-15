@@ -44,7 +44,9 @@ def main() -> None:
         if file.is_file():
             files.append((file, "hbtool/wwwroot/" + file.relative_to(args.web_static).as_posix(), 0o644))
     root = Path(__file__).resolve().parent.parent
-    files.extend([(root / "scripts/linux/start-linux.sh", "hbtool/start-linux.sh", 0o755),
+    files.extend([(root / "tools/migrate-v6-v7.py", "hbtool/tools/migrate-v6-v7.py", 0o644),
+                  (root / "docs/upgrade-v7.md", "hbtool/docs/upgrade-v7.md", 0o644),
+                  (root / "scripts/linux/start-linux.sh", "hbtool/start-linux.sh", 0o755),
                   (root / "scripts/linux/启动应用.desktop", "hbtool/启动应用.desktop", 0o755)])
     args.output.mkdir(parents=True, exist_ok=True)
     target = args.output / ("hbtool.zip" if args.win_x64 is not None else "hbtool-linux-arm64.zip")

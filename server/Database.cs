@@ -10,7 +10,7 @@ public sealed partial class Store : IDisposable
     private bool _dailySnapshotsEnabled;
     private SqliteConnection _db = null!;
     private bool _disposed;
-    public const int SchemaVersion = 6;
+    public const int SchemaVersion = 7;
     public const int DatabaseApplicationId = 1397048143;
     public string RootDir { get; }
     public string DataDir { get; }
@@ -161,6 +161,8 @@ public sealed partial class Store : IDisposable
             CREATE INDEX ix_issues_type ON issues(issue_type_id);
             CREATE INDEX ix_issues_inspection ON issues(inspection_id);
             CREATE INDEX ix_actions_issue ON issue_actions(issue_id);
+            ALTER TABLE photos ADD COLUMN site_photo_id TEXT REFERENCES photos(id) ON DELETE SET NULL;
+            CREATE UNIQUE INDEX ix_photo_pair ON photos(action_id,site_photo_id) WHERE site_photo_id IS NOT NULL;
             CREATE INDEX ix_photos_inspection ON photos(inspection_id);
             CREATE INDEX ix_photos_issue ON photos(issue_id);
             CREATE INDEX ix_photos_unattached ON photos(uploaded_at) WHERE inspection_id IS NULL AND issue_id IS NULL AND point_id IS NULL AND activity_id IS NULL;
@@ -172,7 +174,7 @@ public sealed partial class Store : IDisposable
             CREATE TABLE matters (
                 id TEXT PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL CHECK(source IN ('public','hotline','assigned','discovered','other')),
                 received_date TEXT NOT NULL, content TEXT NOT NULL,
-                point_id TEXT REFERENCES points(id) ON DELETE RESTRICT, location TEXT NOT NULL DEFAULT '', deadline TEXT,
+                location TEXT NOT NULL DEFAULT '', deadline TEXT,
                 handler TEXT NOT NULL DEFAULT '', reference_number TEXT NOT NULL DEFAULT '', contact TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','processing','closed')),
                 closed_date TEXT, outcome TEXT NOT NULL DEFAULT '', conclusion TEXT NOT NULL DEFAULT '',
@@ -180,7 +182,11 @@ public sealed partial class Store : IDisposable
                 CHECK((status='closed' AND closed_date IS NOT NULL AND outcome IN ('resolved','no_issue','transferred','withdrawn')) OR (status<>'closed' AND closed_date IS NULL AND outcome=''))
             );
             CREATE INDEX ix_matters_status_deadline ON matters(status,deadline);
-            CREATE INDEX ix_matters_point_date ON matters(point_id,received_date);
+            CREATE TABLE point_matters (
+                point_id TEXT NOT NULL REFERENCES points(id) ON DELETE RESTRICT,
+                matter_id TEXT NOT NULL REFERENCES matters(id) ON DELETE CASCADE,
+                PRIMARY KEY(point_id,matter_id));
+            CREATE INDEX ix_point_matters_matter ON point_matters(matter_id);
             CREATE TABLE matter_actions (
                 id TEXT PRIMARY KEY, matter_id TEXT NOT NULL REFERENCES matters(id) ON DELETE CASCADE,
                 kind TEXT NOT NULL CHECK(kind IN ('note','reply','transfer','close','reopen')), action_date TEXT NOT NULL,
@@ -210,7 +216,7 @@ public sealed partial class Store : IDisposable
             );
             CREATE INDEX ix_attachments_point ON attachments(point_id,uploaded_at);
             PRAGMA application_id=1397048143;
-            PRAGMA user_version=6;
+            PRAGMA user_version=7;
             """, transaction)) create.ExecuteNonQuery();
         using (var settings = Command("INSERT INTO settings(id,street_name,issuing_unit,default_inspector,notice_template,jpeg_quality) VALUES(1,$street,$unit,$inspector,$template,$quality);", transaction,
             ("$street", ""), ("$unit", ""), ("$inspector", ""),
@@ -279,7 +285,7 @@ public sealed partial class Store : IDisposable
             var application = Number(connection, "PRAGMA application_id;");
             if (version == 0 && application == 0 && Number(connection, "SELECT COUNT(*) FROM sqlite_master;") == 0) return true;
             if (version != SchemaVersion || application != DatabaseApplicationId)
-                throw new ApiException(409, "数据库版本或标识不受支持。现有文件未被重建，请保留数据并使用对应版本的程序。");
+                throw new ApiException(409, "数据库版本或标识不受支持。现有文件未被重建，请保留数据并使用对应版本的程序。v6 数据请停机备份后运行独立迁移工具 tools/migrate-v6-v7.py。");
             foreach (var sql in RequiredSchemaQueries)
             {
                 using var command = connection.CreateCommand(); command.CommandText = sql;
