@@ -93,17 +93,47 @@ public sealed partial class Store
                 project = r => [r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6),
                     ReportStatus(r.GetString(7)) + (r.GetInt32(8) == 1 ? "（超期）" : ""), r.GetString(9)];
                 break;
+            case "plans":
+                title = "检查安排进度"; headers = ["安排编号", "安排名称", "检查人员", "检查类型", "开始日期", "完成期限", "场所", "网格", "进度", "检查日期"];
+                parameters.Add(("$plan", query.PlanId));
+                select = "v.id,v.name,v.inspector,v.type_name,v.start_date,v.end_date,v.place_name,v.grid_name,v.state,v.last_date";
+                source = $"""
+                    FROM (
+                        SELECT r.id,r.name,json_extract(r.body,'$.inspector') AS inspector,COALESCE(t.name,'') AS type_name,
+                            json_extract(r.body,'$.from') AS start_date,json_extract(r.body,'$.to') AS end_date,
+                            p.name AS place_name,c.name AS grid_name,COALESCE(MAX(n.inspection_date),'') AS last_date,
+                            CASE WHEN r.archived=1 THEN 'archived' WHEN MAX(n.inspection_date) IS NOT NULL THEN 'completed'
+                                WHEN json_extract(r.body,'$.to')<$today THEN 'overdue' ELSE 'pending' END AS state,
+                            r.updated_at,r.rowid AS plan_order,MIN(item.key) AS point_order
+                        FROM community_records r JOIN json_each(r.body,'$.pointIds') item
+                        JOIN points p ON p.id=item.value JOIN communities c ON c.id=p.community_id
+                        LEFT JOIN community_records t ON t.id=json_extract(r.body,'$.typeId') AND t.kind='inspection-type'
+                        LEFT JOIN active_inspections n ON n.point_id=p.id AND n.result<>'incomplete'
+                            AND n.inspection_date BETWEEN json_extract(r.body,'$.from') AND json_extract(r.body,'$.to')
+                            AND (COALESCE(json_extract(r.body,'$.typeId'),'')='' OR n.inspection_type_id=json_extract(r.body,'$.typeId'))
+                        WHERE r.kind='plan' AND {PointGridFilter} AND ($plan='' OR r.id=$plan)
+                            AND json_extract(r.body,'$.to')>=$from AND json_extract(r.body,'$.from')<=$to
+                            AND ($type='' OR json_extract(r.body,'$.typeId')=$type)
+                            AND ($q='' OR r.name LIKE $like OR json_extract(r.body,'$.inspector') LIKE $like)
+                        GROUP BY r.id,p.id
+                    ) v WHERE ($status='' OR v.state=$status)
+                    """;
+                id = "v.id";
+                ordering = "v.updated_at DESC,v.plan_order DESC,v.point_order";
+                project = r => [r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6),
+                    r.GetString(7), PlanReportStatus(r.GetString(8)), r.GetString(9)];
+                break;
             default: throw new ApiException(400, "不支持的台账类型。");
         }
 
-        if (query.Kind is "inspections" or "issues")
+        if (query.Kind is "inspections" or "issues" or "plans")
         {
-            var dateLabel = query.Kind == "issues" ? "发现日期" : "检查日期";
+            var dateLabel = query.Kind switch { "issues" => "发现日期", "plans" => "安排期间", _ => "检查日期" };
             scope = $"{dateLabel}：{(query.From.Length == 0 ? "不限" : query.From)} 至 {(query.To.Length == 0 ? "不限" : query.To)}；" + scope;
         }
         if (search.Length > 0) scope += "；搜索：" + search;
-        if (query.TypeId.Length > 0 && query.Kind is "places" or "inspections")
-            scope += "；类型：" + (query.Kind == "inspections"
+        if (query.TypeId.Length > 0 && query.Kind is "places" or "inspections" or "plans")
+            scope += "；类型：" + (query.Kind is "inspections" or "plans"
                 ? ListCommunityRecords("inspection-type", includeArchived: true).FirstOrDefault(x => x.Id == query.TypeId)?.Name
                 : GetPointTypes().FirstOrDefault(x => x.Id == query.TypeId)?.Name);
 

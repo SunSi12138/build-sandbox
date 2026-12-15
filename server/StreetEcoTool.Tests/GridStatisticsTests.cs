@@ -169,4 +169,25 @@ public sealed class GridStatisticsTests
         var tomorrow = DateOnly.ParseExact(Store.Today, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture).AddDays(1);
         Assert.Equal(9, store.GetDashboard(tomorrow).Overdue.Count);
     }
+
+    [Fact]
+    public void PlanReportRequiresMatchingTypeAndCompleteInspectionAndDeduplicatesPlaces()
+    {
+        using var env = new V2Environment();
+        using var store = env.Open();
+        var place = env.CreatePoint(store);
+        var type = store.ListCommunityRecords("inspection-type")[0].Id;
+        var other = store.ListCommunityRecords("inspection-type")[1].Id;
+        using var body = System.Text.Json.JsonDocument.Parse($$"""
+            {"inspector":"张三","from":"{{Store.Today}}","to":"{{Store.Today}}","typeId":"{{type}}","pointIds":["{{place.Id}}","{{place.Id}}"]}
+            """);
+        var plan = store.SaveCommunityRecord("plan", null, new("", "周查安排", body.RootElement));
+        var query = new ReportQuery("plans", PlanId: plan.Id);
+        store.CreateInspection(new(place.Id, Store.Today, "张三", "normal", InspectionTypeId: other));
+        store.CreateInspection(new(place.Id, Store.Today, "张三", "incomplete", InspectionTypeId: type, IncompleteReason: "未开门"));
+        Assert.Equal("待检查", Assert.Single(store.GetReport(query).Rows)[8]);
+        store.CreateInspection(new(place.Id, Store.Today, "张三", "normal", InspectionTypeId: type));
+        Assert.Empty(store.GetReport(query with { Status = "pending" }).Rows);
+        Assert.Equal(Store.Today, Assert.Single(store.GetReport(query with { Status = "completed" }).Rows)[9]);
+    }
 }

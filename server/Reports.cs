@@ -25,10 +25,10 @@ public sealed partial class Store
             var rows = new List<string[]>();
             string title; string[] headers;
             ReportSection[]? sections = null;
-            bool Match(string value) => string.IsNullOrEmpty(query.Search) || value.Contains(query.Search, StringComparison.OrdinalIgnoreCase);
             var scopeName = query.CommunityId.Length == 0 ? "全部" :
                 (GetCommunities().FirstOrDefault(x => x.Id == query.CommunityId)?.Name ?? "未知网格") + "（含下级）";
-            var scope = $"网格：{scopeName}；状态：{ReportStatus(query.Status)}";
+            var status = query.Kind == "plans" ? PlanReportStatus(query.Status) : ReportStatus(query.Status);
+            var scope = $"网格：{scopeName}；状态：{status}";
             if (query.Kind == "work") return WorkReport(query, scopeName);
             if (query.Kind == "statistics")
             {
@@ -58,53 +58,16 @@ public sealed partial class Store
                 ];
                 scope = $"检查日期：{statistics.From} 至 {statistics.To}；{scope}；覆盖率按在用常态场所去重，未完成和跨网格调动前的检查不计覆盖。整改为这些检查发现问题的当前状态，重复整改指同一问题至少两次反馈。";
             }
-            else if (query.Kind is "places" or "uses" or "inspections" or "issues")
-                return LedgerReport(query, from, to, scope);
-            else if (query.Kind == "plans")
-            {
-                title = "检查安排进度"; headers = ["安排编号", "安排名称", "检查人员", "检查类型", "开始日期", "完成期限", "场所", "网格", "进度", "检查日期"];
-                var types = ListCommunityRecords("inspection-type", includeArchived: true);
-                var places = ReportPlaces(query.CommunityId);
-                foreach (var plan in ListCommunityRecords("plan", includeArchived: true))
-                {
-                    if (query.PlanId.Length > 0 && plan.Id != query.PlanId || !Match(plan.Name + JsonText(plan.Data, "inspector"))) continue;
-                    var start = JsonText(plan.Data, "from"); var end = JsonText(plan.Data, "to"); var type = JsonText(plan.Data, "typeId");
-                    if (string.CompareOrdinal(end, from) < 0 || string.CompareOrdinal(start, to) > 0) continue;
-                    var ids = plan.Data.GetProperty("pointIds").EnumerateArray().Select(x => x.GetString()!).Distinct().ToArray();
-                    foreach (var id in ids)
-                    {
-                        if (!places.TryGetValue(id, out var point)) continue;
-                        using var checkedQuery = Command("SELECT MAX(inspection_date) FROM active_inspections WHERE point_id=$point AND result<>'incomplete' AND inspection_date>=$from AND inspection_date<=$to AND ($type='' OR inspection_type_id=$type);", null, ("$point", id), ("$from", start), ("$to", end), ("$type", type));
-                        var date = checkedQuery.ExecuteScalar() as string ?? "";
-                        var status = plan.Archived ? "archived" : date.Length > 0 ? "completed" : string.CompareOrdinal(Today, end) > 0 ? "overdue" : "pending";
-                        if (query.Status.Length > 0 && query.Status != status) continue;
-                        rows.Add([plan.Id, plan.Name, JsonText(plan.Data, "inspector"), types.FirstOrDefault(x => x.Id == type)?.Name ?? "", start, end, point.Name, point.CommunityName, status switch { "archived" => "已取消", "completed" => "已检查", "overdue" => "逾期未查", _ => "待检查" }, date]);
-                    }
-                }
-                scope = $"安排期间：{(query.From.Length == 0 ? "不限" : query.From)} 至 {(query.To.Length == 0 ? "不限" : query.To)}；" + scope;
-            }
-            else throw new ApiException(400, "不支持的台账类型。");
-            if (query.Search.Length > 0) scope += "；搜索：" + query.Search;
-            if (query.TypeId.Length > 0) scope += "；类型：" + (query.Kind == "inspections" ? ListCommunityRecords("inspection-type", includeArchived: true).FirstOrDefault(x => x.Id == query.TypeId)?.Name : GetPointTypes().FirstOrDefault(x => x.Id == query.TypeId)?.Name);
-            if (query.Ids is { Length: > 0 })
-            {
-                if (query.Kind == "statistics") throw new ApiException(400, "统计表按查询条件整体导出，不支持逐行勾选。");
-                var ids = query.Ids.ToHashSet(StringComparer.Ordinal);
-                rows = rows.Where(x => ids.Contains(x[0])).ToList();
-                scope += $"；已勾选 {rows.Count} 条";
-            }
+            else return LedgerReport(query, from, to, scope);
+            if (query.Ids is { Length: > 0 }) throw new ApiException(400, "统计表按查询条件整体导出，不支持逐行勾选。");
             return new(title, scope, headers, [.. rows], sections);
         }
     }
-    private Dictionary<string, (string Name, string CommunityName)> ReportPlaces(string communityId)
-    {
-        using var command = Command($"SELECT p.id,p.name,c.name FROM points p JOIN communities c ON c.id=p.community_id WHERE {PointGridFilter}", null, ("$community", communityId));
-        using var rows = command.ExecuteReader();
-        var places = new Dictionary<string, (string Name, string CommunityName)>(StringComparer.Ordinal);
-        while (rows.Read()) places.Add(rows.GetString(0), (rows.GetString(1), rows.GetString(2)));
-        return places;
-    }
 
+    private static string PlanReportStatus(string status) => status switch
+    {
+        "archived" => "已取消", "completed" => "已检查", "overdue" => "逾期未查", "pending" => "待检查", _ => ReportStatus(status)
+    };
     private static string ReportStatus(string s) => s switch { "" or "all" => "全部", "pending" => "待整改", "feedback" => "待复查", "closed" => "已完成", "overdue" => "已超期", "true" => "已停用", "false" => "使用中", "normal" => "未发现问题", "issues" => "发现问题", "incomplete" => "未完成检查", _ => s };
     public void MapReportApi(WebApplication app)
     {
