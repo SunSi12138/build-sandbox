@@ -32,3 +32,4 @@ work/
 *.tsbuildinfo
 
 map-providers.local.json
+/release-stage/
