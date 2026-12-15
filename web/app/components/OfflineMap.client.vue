@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import OLMap from 'ol/Map'
 import View from 'ol/View'
+import { buffer, getCenter, getHeight, getWidth } from 'ol/extent'
 import { unByKey } from 'ol/Observable'
 import type { EventsKey } from 'ol/events'
 import Feature from 'ol/Feature'
@@ -67,7 +68,10 @@ function rememberMapView() {
 }
 watch(sketching, value => emit('sketching', value), { flush: 'sync' })
 let map: OLMap | undefined, draw: Draw | undefined, modify: Modify | undefined, snaps: Snap[] = []
+// Keep original geometries in a spatial index for snapping and selection.
+// Only a buffered viewport is copied into the display layer.
 const source = new VectorSource<Feature<Geometry>>()
+const display = new VectorSource<Feature<Geometry>>()
 const editing = new VectorSource<Feature<Geometry>>()
 const toolSource = new VectorSource<Feature<Geometry>>()
 let toolKind: MapTool | undefined
@@ -175,6 +179,21 @@ function readShape(g: Geometry): GeoShape {
   return { type: 'Polygon', coordinates: (g as Polygon).getCoordinates()[0]!.map(xy) }
 }
 function featureStyle(feature: { get: (key: string) => unknown }, resolution: number, printTopic?: MapTopic) {
+  const count = feature.get('clusterSize') as number | undefined
+  if (count) {
+    const color = feature.get('clusterColor') as string
+    return [new Style({
+      zIndex: 12,
+      image: new Circle({
+        radius: Math.min(26, 13 + Math.log2(count)),
+        fill: new Fill({ color }), stroke: new Stroke({ color: '#fff', width: 2 }),
+      }),
+      text: new Text({
+        text: String(count), font: '600 13px sans-serif', fill: new Fill({ color: '#fff' }),
+        stroke: new Stroke({ color: '#17211e80', width: 2 }),
+      }),
+    })]
+  }
   const item = feature.get('record') as MapFeature | undefined
   if (!item) return []
   const { color } = mapSymbol(printTopic ?? props.topic, item)
@@ -216,8 +235,90 @@ function featureStyle(feature: { get: (key: string) => unknown }, resolution: nu
   return styles
 }
 function refreshFeatures() {
-  source.clear()
-  source.addFeatures(props.features.filter(x => !x.disabled).map(item => { const f = new Feature({ geometry: geometry(item.shape), record: item }); f.setId(`${item.kind}:${item.id}`); return f }))
+  const obsolete = new Map(source.getFeatures().map(f => [String(f.getId()), f]))
+  const additions: Feature<Geometry>[] = []
+  for (const item of props.features) {
+    if (item.disabled) continue
+    const key = item.kind + ':' + item.id
+    const current = obsolete.get(key)
+    if (!current) {
+      const f = new Feature<Geometry>({ geometry: geometry(toRaw(item.shape)), record: item })
+      f.setId(key)
+      additions.push(f)
+    } else {
+      obsolete.delete(key)
+      const previous = current.get('record') as MapFeature
+      if (item === previous) continue
+      if (item.revision !== previous.revision || (item.shape !== previous.shape &&
+        JSON.stringify(toRaw(item.shape)) !== JSON.stringify(toRaw(previous.shape)))) {
+        current.setGeometry(geometry(toRaw(item.shape)))
+      }
+      current.set('record', item, true)
+    }
+  }
+  if (obsolete.size) source.removeFeatures([...obsolete.values()])
+  if (additions.length) source.addFeatures(additions)
+  refreshViewport()
+}
+function refreshViewport() {
+  const size = map?.getSize()
+  if (!map || !size || !size[0] || !size[1]) return
+  const view = map.getView()
+  const resolution = view.getResolution()
+  if (!resolution) return
+  const bounds = buffer(view.calculateExtent(size), resolution * 180)
+  const obsolete = new Map(display.getFeatures().map(f => [String(f.getId()), f]))
+  const additions: Feature<Geometry>[] = []
+  const overview = props.immersive && mode.value === 'view' && (view.getZoom() ?? 16) < 15
+  const cellSize = resolution * 50
+  const groups = new Map<string, Feature<Geometry>[]>()
+  function sync(key: string, g: Geometry, attributes: Record<string, unknown>) {
+    const current = obsolete.get(key)
+    if (current) {
+      obsolete.delete(key)
+      if (current.getGeometry() !== g) current.setGeometry(g)
+      current.setProperties(attributes)
+    } else {
+      const f = new Feature<Geometry>({ geometry: g, ...attributes })
+      f.setId(key)
+      additions.push(f)
+    }
+  }
+  function show(feature: Feature<Geometry>) {
+    const record = feature.get('record') as MapFeature
+    const g = feature.getGeometry()!
+    const simplified = mode.value === 'view' && record.id !== props.selectedId && !(g instanceof Point)
+      && resolution! > 1 ? g.simplify(resolution! * 0.6) : g
+    sync(String(feature.getId()), simplified, { record })
+  }
+  for (const feature of source.getFeaturesInExtent(bounds)) {
+    const record = feature.get('record') as MapFeature
+    const extent = feature.getGeometry()!.getExtent()
+    if (!overview || record.kind !== 'point' || record.id === props.selectedId || highlighted.value.has(record.id)
+      || Math.max(getWidth(extent), getHeight(extent)) > cellSize * 0.7) {
+      show(feature)
+      continue
+    }
+    // World-anchored cells remain stable while the map is panned or rotated.
+    const center = getCenter(extent)
+    const key = 'cluster:' + Math.floor(center[0]! / cellSize) + ':' + Math.floor(center[1]! / cellSize)
+    const group = groups.get(key)
+    if (group) group.push(feature)
+    else groups.set(key, [feature])
+  }
+  for (const [key, members] of groups) {
+    if (members.length === 1) { show(members[0]!); continue }
+    let x = 0, y = 0, clusterColor = ''
+    for (const f of members) {
+      const center = getCenter(f.getGeometry()!.getExtent())
+      x += center[0]!; y += center[1]!
+      const { color } = mapSymbol(props.topic, f.get('record') as MapFeature)
+      clusterColor = clusterColor && color !== clusterColor ? '#334155' : color
+    }
+    sync(key, new Point([x / members.length, y / members.length]), { clusterSize: members.length, clusterColor })
+  }
+  if (obsolete.size) display.removeFeatures([...obsolete.values()])
+  if (additions.length) display.addFeatures(additions)
 }
 function tileLayer(item: MapLayer, report = false): NativeTileLayer {
   if (item.archive?.error) throw new Error(item.archive.error)
@@ -373,7 +474,7 @@ function clearTool() {
   emit('toolCancel')
 }
 function beginTool(kind: MapTool) {
-  if (!map || !props.editable || mode.value !== 'view' || shape.value || sketching.value) return false
+  if (!map || mode.value !== 'view' || shape.value || sketching.value) return false
   clearInteractions()
   toolSource.clear()
   toolKind = kind
@@ -676,13 +777,16 @@ async function exportImage(options: {
 function bounds() { if (!map) return; const ext = map.getView().calculateExtent(map.getSize()); const sw = toLonLat([ext[0]!,ext[1]!]), ne = toLonLat([ext[2]!,ext[3]!]); return { west: Math.max(-180,sw[0]!), south: Math.max(-85,sw[1]!), east: Math.min(180,ne[0]!), north: Math.min(85,ne[1]!), zoom: Math.round(map.getView().getZoom() ?? 16) } }
 
 defineExpose({ beginTool, undoTool, finishTool, start, cancel, edit, locate, focus, bounds, getExportSize, exportImage })
-watch(() => props.features, refreshFeatures, { deep: true })
+watch(() => props.features, refreshFeatures, { deep: 1 })
 watch(() => props.layers, () => refreshLayers(), { deep: true })
 watch(() => props.loadDepth, () => {
   refreshLayers()
   map?.render()
 })
-watch([() => props.topic, () => props.selectedId, highlighted], () => source.changed())
+watch([() => props.topic, () => props.selectedId, highlighted, mode], () => {
+  refreshViewport()
+  display.changed()
+})
 watch(snapEnabled, () => { snaps.forEach(x => map?.removeInteraction(x)); snaps = []; if (mode.value !== 'view') addSnap() })
 watch(element, target => {
   if (!target || map) return
@@ -701,16 +805,22 @@ watch(element, target => {
         event.originalEvent.ctrlKey && !event.originalEvent.altKey &&
         !event.originalEvent.shiftKey && !event.originalEvent.metaKey,
     })]),
-    layers: [new VectorLayer({ source, style: featureStyle, zIndex: 100 }), new VectorLayer({ source: editing, zIndex: 101, style: editStyle }),
+    layers: [new VectorLayer({ source: display, style: featureStyle, zIndex: 100 }), new VectorLayer({ source: editing, zIndex: 101, style: editStyle }),
       new VectorLayer({ source: toolSource, zIndex: 102, style: new Style({
         stroke: new Stroke({ color: '#155eef', width: 3, lineDash: [8, 4] }), fill: new Fill({ color: '#155eef20' }),
       }) })]
   })
   map.getView().on('change:rotation', () => { rotation.value = map?.getView().getRotation() ?? 0 })
-  map.on('moveend', rememberMapView)
+  map.on('moveend', () => { rememberMapView(); refreshViewport() })
   map.on('singleclick', event => {
     if (mode.value !== 'view' || (toolKind && draw)) return
-    const f = map!.forEachFeatureAtPixel(event.pixel, f => f.get('record') ? f : undefined, { hitTolerance: 8 })
+    const f = map!.forEachFeatureAtPixel(event.pixel, f => f.get('record') || f.get('clusterSize') ? f : undefined, { hitTolerance: 8 })
+    if (f?.get('clusterSize')) {
+      const view = map!.getView()
+      const center = (f.get('geometry') as Point).getCoordinates()
+      view.animate({ center, zoom: Math.min(16, (view.getZoom() ?? 14) + 2), duration: 250 })
+      return
+    }
     const record = f?.get('record') as MapFeature | undefined
     if (record) emit('choose', record)
     emit('coordinate', toLonLat(event.coordinate))
@@ -724,7 +834,7 @@ watch(element, target => {
   refreshFeatures(); refreshLayers()
   emit('ready')
   if (!props.editable && props.features.length === 1) focus(props.features[0]!.shape)
-  resizing = new ResizeObserver(() => map?.updateSize()); if (element.value) resizing.observe(element.value)
+  resizing = new ResizeObserver(() => { map?.updateSize(); refreshViewport() }); if (element.value) resizing.observe(element.value)
 }, { flush: 'post' })
 onBeforeUnmount(() => {
   rememberMapView()
