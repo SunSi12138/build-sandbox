@@ -18,10 +18,13 @@ const tabs = [
   { value: 'grids', label: '网格' },
   { value: 'places', label: '场所与用途' },
   { value: 'map', label: '地图设置' },
+  { value: 'access', label: '访问设置' },
   { value: 'backup', label: '备份与恢复' }
 ]
-const active = ref<string | number>(tabs.some(t => t.value === route.query.tab) ? String(route.query.tab) : 'basic')
-watch(active, tab => { void router.replace({ query: { ...route.query, tab: String(tab) } }) })
+const active = computed({
+  get: () => tabs.some(t => t.value === route.query.tab) ? String(route.query.tab) : 'basic',
+  set: (tab: string | number) => { void router.replace({ query: { ...route.query, tab: String(tab) } }) }
+})
 const form = reactive<SettingsDto>({ streetName: '', issuingUnit: '', defaultInspector: '', noticeTemplate: '', jpegQuality: 75 })
 async function fetchSettings(force = false) {
   loading.value = true
@@ -85,6 +88,10 @@ onMounted(() => { void fetchSettings() })
         <SettingsDictionary v-if="active==='places'" kind="campaign-types" :items="bootstrap?.campaignTypes ?? []" @changed="dictionaryChanged" />
       </div>
       <SettingsMapLayers v-else-if="active === 'map'" />
+      <section v-else-if="active === 'access'" class="panel panel-body flex flex-wrap items-center justify-between gap-4">
+        <div><h2 class="section-title">访问设置</h2><p class="text-sm text-muted">与工作首页共用访问地址。局域网设备使用这里显示的地址打开系统。</p></div>
+        <SystemListen />
+      </section>
       <SettingsBackups v-else-if="active === 'backup'" @restored="afterRestore" />
       <details class="panel panel-body"><summary class="cursor-pointer">资料管理</summary><div class="flex gap-3 flex-wrap mt-3"><UButton to="/tags" label="标签与关联" variant="outline" /><UButton to="/management" label="重复资料合并" variant="outline" /><UButton to="/archive" label="作废记录与恢复" variant="outline" /></div></details>
     </template>

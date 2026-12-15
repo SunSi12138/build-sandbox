@@ -13,8 +13,13 @@ const links = [
   { to: '/reports', label: '统计导出', short: '导出', icon: 'i-lucide-file-down' },
   { to: '/settings', label: '工具设置', short: '设置', icon: 'i-lucide-settings' }
 ]
+const lastTab = useState<Record<string,string>>('tabLocations', () => ({}))
+watch(() => route.fullPath, value => {
+  const path = route.path.replace(/\/$/, '') || '/'
+  if (links.some(link => link.to === path)) lastTab.value[path] = value
+}, { immediate: true })
 function active(path: string) {
-  const groups:Record<string,string[]>= {'/map':['/points'], '/settings':['/catalogs','/imports','/management','/archive'], '/inspections':['/plans','/drafts','/reminders'], '/reports':['/statistics']}
+  const groups:Record<string,string[]>= {'/map':['/points'], '/settings':['/catalogs','/imports','/management','/archive','/tags'], '/inspections':['/plans','/drafts','/reminders'], '/reports':['/statistics']}
   return path==='/'?route.path==='/':route.path.startsWith(path)||(groups[path]??[]).some(prefix=>route.path.startsWith(prefix))
 }
 function refreshOnReturn() { if (document.visibilityState === 'visible') void load().catch(() => {}) }
@@ -30,7 +35,7 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', refreshOn
       <NuxtLink to="/" class="brand" aria-label="社区管理首页"><UIcon name="i-lucide-leaf" /><strong>社区管理</strong></NuxtLink>
       <nav class="sidebar-nav" aria-label="主导航">
         <UTooltip v-for="item in links" :key="item.to" :text="item.label" :content="{ side: 'right' }">
-          <NuxtLink :to="item.to" class="sidebar-nav-link" :class="{ 'is-active': active(item.to) }" :aria-label="item.label" :aria-current="active(item.to) ? 'page' : undefined"><UIcon :name="item.icon" /><span class="sidebar-nav-label">{{ item.label }}</span></NuxtLink>
+          <NuxtLink :to="lastTab[item.to] ?? item.to" class="sidebar-nav-link" :class="{ 'is-active': active(item.to) }" :aria-label="item.label" :aria-current="active(item.to) ? 'page' : undefined"><UIcon :name="item.icon" /><span class="sidebar-nav-label">{{ item.label }}</span></NuxtLink>
         </UTooltip>
       </nav>
       <button class="sidebar-toggle" type="button" :aria-label="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'" :aria-expanded="!sidebarCollapsed" @click="sidebarCollapsed = !sidebarCollapsed"><UIcon :name="sidebarCollapsed ? 'i-lucide-panel-left-open' : 'i-lucide-panel-left-close'" /><span class="sidebar-nav-label">{{ sidebarCollapsed ? '展开' : '收起' }}</span></button>
@@ -38,7 +43,7 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', refreshOn
     </aside>
     <div class="main-shell"><main id="main-content" class="workspace-content" tabindex="-1"><slot /></main></div>
     <nav v-if="!formPage" class="mobile-tabs" aria-label="底部主导航">
-      <NuxtLink v-for="item in links" :key="item.to" :to="item.to" class="mobile-tab" :class="{ 'is-active': active(item.to) }" :aria-current="active(item.to) ? 'page' : undefined"><UIcon :name="item.icon" /><span>{{ item.short }}</span></NuxtLink>
+      <NuxtLink v-for="item in links" :key="item.to" :to="lastTab[item.to] ?? item.to" class="mobile-tab" :class="{ 'is-active': active(item.to) }" :aria-current="active(item.to) ? 'page' : undefined"><UIcon :name="item.icon" /><span>{{ item.short }}</span></NuxtLink>
     </nav>
   </div>
 </template>
