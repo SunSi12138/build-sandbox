@@ -1002,7 +1002,10 @@ class ApiSmoke:
         linked_matter = self.json("GET", "/api/matters/" + detached["id"])["matter"]
         require(linked_matter["pointId"] == point["id"] and linked_matter["status"] == "pending", "Point association altered matter state")
         require(self.json("GET", "/api/matters/" + second["id"])["matter"]["pointId"] is None, "Removed matter retained its point")
-        self.json("PUT", point_relations, {"tagIds": [], "matterIds": [other_matter["id"]]}, expected=409)
+        self.json("PUT", point_relations, {"matterIds": [first["id"], detached["id"], other_matter["id"]]})
+        shared = self.json("GET", "/api/matters/" + other_matter["id"])["matter"]
+        require(set(ids(shared["points"])) == {point["id"], other_point["id"]}, "Both points should share a matter")
+        self.json("PUT", "/api/matters/" + other_matter["id"] + "/relations", {"pointIds": [other_point["id"]]})
         self.json("PUT", point_relations, {"tagIds": [], "matterIds": ["missing"]}, expected=404)
         linked = self.json("GET", "/api/points/" + point["id"])
         require(ids(linked["matters"]) == {first["id"], detached["id"]} and ids(linked["point"]["tags"]) == {a["id"], b["id"]}, "Rejected point relation update changed assignments")
