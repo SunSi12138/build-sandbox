@@ -84,4 +84,9 @@ namespace StreetEcoTool;
 [JsonSerializable(typeof(PointHistoryPage))]
 [JsonSerializable(typeof(WorkReportQuery))]
 [JsonSerializable(typeof(WorkReportDto))]
+[JsonSerializable(typeof(DownloadInfo))]
+[JsonSerializable(typeof(ChunkQuery))]
+[JsonSerializable(typeof(FileChunk))]
+[JsonSerializable(typeof(UploadPart))]
+[JsonSerializable(typeof(UploadProgress))]
 public partial class AppJsonContext : JsonSerializerContext;
