@@ -143,7 +143,7 @@ internal sealed partial class McpApi
             foreach (var child in array) RebaseReferences(child, prefix);
     }
 
-    private static JsonElement Schema(string fields, string[] required, JsonTypeInfo? payload = null, string payloadName = "body")
+    private static JsonElement Schema(string tool, string fields, string[] required, JsonTypeInfo? payload = null, string payloadName = "body")
     {
         var properties = JsonNode.Parse(fields)!.AsObject();
         if (payload is not null)
@@ -152,6 +152,7 @@ internal sealed partial class McpApi
             RebaseReferences(node, "#/properties/" + payloadName);
             properties[payloadName] = node;
         }
+        DescribeFields(tool, properties);
         var keys = new JsonArray();
         foreach (var name in required) keys.Add((JsonNode?)JsonValue.Create(name));
         var schema = new JsonObject { ["type"] = "object", ["properties"] = properties, ["required"] = keys, ["additionalProperties"] = false };
@@ -294,7 +295,7 @@ internal sealed partial class McpApi
         {
             tools.Add(new BusinessTool(new Tool
             {
-                Name = name, Description = description, InputSchema = Schema(fields, required ?? [], payload, payloadName),
+                Name = name, Description = description, InputSchema = Schema(name, fields, required ?? [], payload, payloadName),
                 Annotations = new ToolAnnotations { ReadOnlyHint = !write, DestructiveHint = destructive, IdempotentHint = !write, OpenWorldHint = false }
             }, call));
         }
@@ -315,7 +316,7 @@ internal sealed partial class McpApi
                 call(Text(a, "id")); return Ok();
             }, DeleteFields, ["id", "confirm"], write: true, destructive: true);
         void Relations(string kind) =>
-            Edit("set_" + kind + "_relations", "替换指定记录的标签或事项关联；未提交的列表保持不变，空数组解除全部。", (string id, RelatedMatterRequest body) =>
+            Edit("set_" + kind + "_relations", "仅替换标签或事项关联，省略的列表保持不变，空数组解除该类关联。更换点位请使用对应的 reassign 工具。", (string id, RelatedMatterRequest body) =>
             { _store.SetRelations(kind, id, new(body.TagIds, body.MatterIds)); return new OkDto(); }, Json.RelatedMatterRequest, Json.OkDto);
 
         Read("get_bootstrap", "获取当前日期、设置及社区、点位类型、问题类型、活动类型、整治类型、标签字典。写入前用这些真实 ID。", _store.GetBootstrap, Json.BootstrapDto);
@@ -366,7 +367,7 @@ internal sealed partial class McpApi
         Edit("record_inspection_feedback_batch", "同一次排查的多个待整改问题批量反馈，逐项独立照片 ID。", _store.RecordInspectionFeedback, Json.InspectionFeedbackRequest, Json.InspectionDetailDto);
         Edit("review_inspection_batch", "同一次排查的多个待复查问题批量复查闭环。", _store.ReviewInspection, Json.InspectionReviewRequest, Json.InspectionDetailDto);
         Create("create_activity", "新增普通活动或整治；typeId 决定模板，整治需 remediation。", body => _store.SaveActivity(null, body), Json.ActivityWriteRequest, Json.ActivityDetailDto);
-        Edit("update_activity", "完整编辑活动或整治；先读取详情，按需修改照片与关联。", (id, body) => _store.SaveActivity(id, body), Json.ActivityWriteRequest, Json.ActivityDetailDto);
+        Edit("update_activity", "完整编辑活动或整治；先读取详情，保留 pointId 和整治类型。省略的照片数组保持原状，空数组清空该阶段。", (id, body) => _store.SaveActivity(id, body), Json.ActivityWriteRequest, Json.ActivityDetailDto);
         Edit("reassign_activity_point", "更换活动的关联点位。", _store.ReassignActivityPoint, Json.PointReassignRequest, Json.ActivityDetailDto);
         Delete("delete_activity", "删除活动或整治及相关照片，需确认。", _store.DeleteActivity);
         Create("create_matter", "登记事项。tagIds、pointIds、inspectionIds、activityIds 可一次绑定，失败全部撤销。单点可用 pointId，不能与 pointIds 同传。", body => _store.SaveMatter(null, body), Json.MatterWriteRequest, Json.MatterDto);
@@ -406,7 +407,7 @@ internal sealed partial class McpApi
             if (stream.Length > MaxBinaryBytes) return Download(stream, "photo.jpg", "hbtool://photos/" + Text(a, "id"), "image/jpeg");
             return new CallToolResult { Content = [ImageContentBlock.FromBytes(ReadBinary(stream), "image/jpeg")] };
         }, """{"id":{"type":"string"},"thumbnail":{"type":"boolean","default":true}}""", ["id"]);
-        Add("upload_photo", "上传压缩 JPEG 的 Base64 数据（最多 6 MiB），返回 photoId。phase: point/site/after/review/activity/before/process；随后在对应业务工具中关联。", a =>
+        Add("upload_photo", "上传压缩 JPEG 的 Base64 数据（最多 6 MiB），返回照片 id。phase: point/site/after/review/activity/before/process；随后在对应业务工具中关联。", a =>
             Result(_store.UploadPhoto(Decode(a), Text(a, "phase")), Json.PhotoUploadDto),
             """{"phase":{"type":"string","enum":["point","site","after","review","activity","before","process"]},"base64":{"type":"string","contentEncoding":"base64"}}""", ["phase", "base64"], write: true);
         Add("upload_photo_thumbnail", "为现有照片上传 JPEG 缩略图 Base64，服务端执行原有缩略图大小和尺寸校验。", a =>
