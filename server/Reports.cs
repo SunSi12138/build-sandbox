@@ -6,8 +6,8 @@ using System.Xml.Linq;
 
 namespace StreetEcoTool;
 public sealed record ReportSection(string Title, string[] Headers, string[][] Rows);
-public sealed record ReportDto(string Title, string Scope, string[] Headers, string[][] Rows, ReportSection[]? Sections = null);
-public sealed record ReportQuery(string Kind, string From = "", string To = "", string CommunityId = "", string Status = "", string Search = "", string TypeId = "", string PlanId = "", string[]? Ids = null, string Temporary = "");
+public sealed record ReportDto(string Title, string Scope, string[] Headers, string[][] Rows, ReportSection[]? Sections = null, int? Total = null, int Page = 1, int PageSize = 0);
+public sealed record ReportQuery(string Kind, string From = "", string To = "", string CommunityId = "", string Status = "", string Search = "", string TypeId = "", string PlanId = "", string[]? Ids = null, string Temporary = "", int Page = 1, int PageSize = 0);
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(ReportDto))]
 public partial class ReportJsonContext : JsonSerializerContext;
@@ -58,65 +58,8 @@ public sealed partial class Store
                 ];
                 scope = $"检查日期：{statistics.From} 至 {statistics.To}；{scope}；覆盖率按在用常态场所去重，未完成和跨网格调动前的检查不计覆盖。整改为这些检查发现问题的当前状态，重复整改指同一问题至少两次反馈。";
             }
-            else if (query.Kind == "places")
-            {
-                title = "场所台账"; headers = ["编号", "名称", "网格", "场所形态", "地址", "联系人", "电话", "状态", "性质"];
-                var temporary = query.Temporary.Length > 0 ? query.Temporary : query.Ids is { Length: > 0 } ? "all" : "false";
-                if (temporary is not ("all" or "true" or "false")) throw new ApiException(400, "场所性质筛选无效。");
-                var q = Text(query.Search, "搜索内容", 200);
-                using var command = Command($"""
-                    SELECT p.id,p.name,c.name,t.name,p.address,p.contact,p.phone,p.disabled,p.temporary
-                    FROM points p JOIN communities c ON c.id=p.community_id JOIN point_types t ON t.id=p.type_id
-                    WHERE {PointGridFilter} AND ($type='' OR p.type_id=$type)
-                        AND ($inactive=-1 OR p.disabled=$inactive) AND ($temporary=-1 OR p.temporary=$temporary)
-                        AND ($q='' OR p.name LIKE $like OR p.address LIKE $like OR p.contact LIKE $like)
-                    """ + LedgerPointSql(query.Ids?.Length ?? 0, "p.id") + " ORDER BY p.name COLLATE NOCASE,p.rowid;", null,
-                    [("$community", query.CommunityId), ("$type", query.TypeId), ("$q", q), ("$like", "%" + q + "%"),
-                     ("$inactive", query.Status == "true" ? 1 : query.Status == "false" ? 0 : -1),
-                     ("$temporary", temporary == "all" ? -1 : temporary == "true" ? 1 : 0), .. LedgerPointParameters(query.Ids)]);
-                using var reader = command.ExecuteReader();
-                while (reader.Read()) rows.Add([reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
-                    reader.GetString(4), reader.GetString(5), reader.GetString(6), reader.GetInt32(7) == 1 ? "已停用" : "使用中",
-                    reader.GetInt32(8) == 1 ? "临时" : "常态"]);
-                scope = (temporary == "all" ? "全部场所" : temporary == "true" ? "临时场所" : "常态场所") + "；" + scope;
-            }
-            else if (query.Kind == "uses")
-            {
-                title = "经营使用台账"; headers = ["编号", "场所", "位置", "名称", "用途", "用途信息", "联系人", "电话", "开始日期", "结束日期", "状态"];
-                var places = ReportPlaces(query.CommunityId);
-                foreach (var record in ListCommunityRecords("use", includeArchived: true))
-                {
-                    if (!places.TryGetValue(record.ParentId, out var point) || !Match(record.Name + point.Name)) continue;
-                    var state = JsonText(record.Data, "state");
-                    if (query.Status.Length > 0 && query.Status != state) continue;
-                    var purposes = PurposeName(record.Data);
-                    rows.Add([record.Id, point.Name, JsonText(record.Data,"position"), record.Name, purposes, string.Join("\n", UseFieldValues(record.Data).Select(f => f.Label + "：" + f.Value)
-                        .Concat(UseFieldImages(record.Data).Select(f => f.Label + "：已附图片"))), JsonText(record.Data,"contact"),JsonText(record.Data,"phone"),JsonText(record.Data,"startDate"),JsonText(record.Data,"endDate"),state]);
-                }
-            }
-            else if (query.Kind == "inspections")
-            {
-                title = "检查台账"; headers = ["编号", "检查日期", "场所", "经营使用", "网格", "检查类型", "检查人", "结果", "问题数", "完成数"];
-                var records = ReadInspectionList($"WHERE n.inspection_date>=$from AND n.inspection_date<=$to AND {InspectionGridFilter} ORDER BY n.inspection_date DESC,n.rowid DESC;", [("$from", from), ("$to", to), ("$community", query.CommunityId)]);
-                foreach (var x in records)
-                {
-                    if (!Match(x.PointName + x.UseName + x.Inspector) || query.Status.Length > 0 && query.Status != x.Result && query.Status != x.RectifyStatus || query.TypeId.Length > 0 && query.TypeId != x.InspectionTypeId) continue;
-                    rows.Add([x.Id, x.Date, x.PointName, x.UseName, x.CommunityName, x.InspectionTypeName, x.Inspector, ReportStatus(x.Result), x.IssueCount.ToString(CultureInfo.InvariantCulture), x.ClosedCount.ToString(CultureInfo.InvariantCulture)]);
-                }
-                scope = $"检查日期：{(query.From.Length == 0 ? "不限" : query.From)} 至 {(query.To.Length == 0 ? "不限" : query.To)}；" + scope;
-            }
-            else if (query.Kind == "issues")
-            {
-                title = "问题整改台账"; headers = ["编号", "发现日期", "场所", "问题", "整改要求", "责任单位", "整改期限", "状态", "完成日期"];
-                var records = ReadIssueList($"WHERE n.inspection_date>=$from AND n.inspection_date<=$to AND {InspectionGridFilter} ORDER BY x.deadline,x.rowid;", Today, [("$from", from), ("$to", to), ("$community", query.CommunityId)]);
-                foreach (var x in records)
-                {
-                    if (!Match(x.PointName + x.Description + x.ResponsibleUnit)) continue;
-                    if (query.Status == "overdue" ? !x.Overdue : query.Status.Length > 0 && query.Status != x.Status) continue;
-                    rows.Add([x.Id,x.InspectionDate,x.PointName,x.Description,x.Requirement,x.ResponsibleUnit,x.Deadline,ReportStatus(x.Status) + (x.Overdue ? "（超期）" : ""),x.ClosedDate ?? ""]);
-                }
-                scope = $"发现日期：{(query.From.Length == 0 ? "不限" : query.From)} 至 {(query.To.Length == 0 ? "不限" : query.To)}；" + scope;
-            }
+            else if (query.Kind is "places" or "uses" or "inspections" or "issues")
+                return LedgerReport(query, from, to, scope);
             else if (query.Kind == "plans")
             {
                 title = "检查安排进度"; headers = ["安排编号", "安排名称", "检查人员", "检查类型", "开始日期", "完成期限", "场所", "网格", "进度", "检查日期"];
@@ -166,7 +109,10 @@ public sealed partial class Store
     public void MapReportApi(WebApplication app)
     {
         static ReportQuery Query(HttpContext c) => new(c.Request.RouteValues["kind"]!.ToString()!, c.Request.Query["from"].ToString(), c.Request.Query["to"].ToString(),c.Request.Query["communityId"].ToString(),c.Request.Query["status"].ToString(),c.Request.Query["q"].ToString(),c.Request.Query["typeId"].ToString(),c.Request.Query["planId"].ToString(), c.Request.Query["ids"].ToString().Split(',', StringSplitOptions.RemoveEmptyEntries), c.Request.Query["temporary"].ToString());
-        RequestDelegate preview = c => Api.Write(c, GetReport(Query(c)), ReportJsonContext.Default.ReportDto);
+        RequestDelegate preview = c => Api.Write(c, GetReport(Query(c) with {
+            Page = int.TryParse(c.Request.Query["page"].ToString(), out var page) ? page : 1,
+            PageSize = int.TryParse(c.Request.Query["pageSize"].ToString(), out var size) ? Math.Max(1, size) : 0
+        }), ReportJsonContext.Default.ReportDto);
         RequestDelegate download = async c =>
         {
             var report = GetReport(Query(c));

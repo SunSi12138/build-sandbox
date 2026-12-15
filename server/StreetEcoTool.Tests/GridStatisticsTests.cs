@@ -125,4 +125,27 @@ public sealed class GridStatisticsTests
         Assert.Empty(empty.Sections!.Last().Rows);
         Assert.Throws<ApiException>(() => store.GetReport(query with { Ids = [place.Id] }));
     }
+
+    [Fact]
+    public void ReportPreviewPaginatesAfterFilteringAndExportsAcrossPages()
+    {
+        using var env = new V2Environment();
+        using var store = env.Open();
+        var place = env.CreatePoint(store);
+        foreach (var inspector in new[] { "甲", "甲", "乙", "甲" })
+            store.CreateInspection(new(place.Id, Store.Today, inspector, "issues", Issues: [new("堆积", "清理", Store.Today)]));
+        var query = new ReportQuery("inspections", Search: "甲", PageSize: 2);
+        var first = store.GetReport(query);
+        var second = store.GetReport(query with { Page = 2 });
+        Assert.Equal(3, first.Total);
+        Assert.Equal(2, first.Rows.Length);
+        Assert.Single(second.Rows);
+        Assert.Equal(2, store.GetReport(query with { Page = 10 }).Page);
+        var selected = new[] { first.Rows[0][0], second.Rows[0][0] };
+        var export = store.GetReport(query with { PageSize = 0, Ids = selected });
+        Assert.Equal(selected, export.Rows.Select(row => row[0]).ToArray());
+        var issues = store.GetReport(new("issues", Status: "pending", Page: 2, PageSize: 3));
+        Assert.Equal(4, issues.Total);
+        Assert.Single(issues.Rows);
+    }
 }

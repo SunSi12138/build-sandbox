@@ -1,0 +1,133 @@
+using System.Globalization;
+using Microsoft.Data.Sqlite;
+
+namespace StreetEcoTool;
+
+public sealed partial class Store
+{
+    // Preview and download share the same SQL. Only the preview endpoint adds a page limit.
+    private ReportDto LedgerReport(ReportQuery query, string from, string to, string scope)
+    {
+        var search = Text(query.Search, "搜索内容", 200);
+        string title, select, source, id, ordering;
+        string[] headers;
+        Func<SqliteDataReader, string[]> project;
+        var parameters = new List<(string Name, object? Value)> {
+            ("$community", query.CommunityId), ("$like", "%" + search + "%"), ("$q", search),
+            ("$status", query.Status == "all" ? "" : query.Status), ("$type", query.TypeId),
+            ("$from", from), ("$to", to), ("$today", Today)
+        };
+        switch (query.Kind)
+        {
+            case "places":
+                title = "场所台账"; headers = ["编号", "名称", "网格", "场所形态", "地址", "联系人", "电话", "状态", "性质"];
+                var temporary = query.Temporary.Length > 0 ? query.Temporary : query.Ids is { Length: > 0 } ? "all" : "false";
+                if (temporary is not ("all" or "true" or "false")) throw new ApiException(400, "场所性质筛选无效。");
+                parameters.Add(("$inactive", query.Status == "true" ? 1 : query.Status == "false" ? 0 : -1));
+                parameters.Add(("$temporary", temporary == "all" ? -1 : temporary == "true" ? 1 : 0));
+                scope = (temporary == "all" ? "全部场所" : temporary == "true" ? "临时场所" : "常态场所") + "；" + scope;
+                select = "p.id,p.name,c.name,t.name,p.address,p.contact,p.phone,p.disabled,p.temporary";
+                source = $"""
+                    FROM points p JOIN communities c ON c.id=p.community_id JOIN point_types t ON t.id=p.type_id
+                    WHERE {PointGridFilter} AND ($type='' OR p.type_id=$type)
+                        AND ($inactive=-1 OR p.disabled=$inactive) AND ($temporary=-1 OR p.temporary=$temporary)
+                        AND ($q='' OR p.name LIKE $like OR p.address LIKE $like OR p.contact LIKE $like)
+                    """;
+                id = "p.id";
+                ordering = "p.name COLLATE NOCASE,p.rowid";
+                project = r => [r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
+                    r.GetString(6), r.GetInt32(7) == 1 ? "已停用" : "使用中", r.GetInt32(8) == 1 ? "临时" : "常态"];
+                break;
+            case "uses":
+                title = "经营使用台账"; headers = ["编号", "场所", "位置", "名称", "用途", "用途信息", "联系人", "电话", "开始日期", "结束日期", "状态"];
+                select = "u.id,u.kind,u.parent_id,u.name,u.body,u.revision,u.updated_at,u.archived,p.name";
+                source = $"""
+                    FROM community_records u JOIN points p ON p.id=u.parent_id
+                    WHERE u.kind='use' AND {PointGridFilter} AND ($status='' OR json_extract(u.body,'$.state')=$status)
+                        AND ($q='' OR u.name LIKE $like OR p.name LIKE $like)
+                    """;
+                id = "u.id";
+                ordering = "u.updated_at DESC,u.rowid DESC";
+                project = reader =>
+                {
+                    var use = ReadCommunityRecord(reader);
+                    return [use.Id, reader.GetString(8), JsonText(use.Data,"position"), use.Name, PurposeName(use.Data),
+                        string.Join("\n", UseFieldValues(use.Data).Select(f => f.Label + "：" + f.Value)
+                            .Concat(UseFieldImages(use.Data).Select(f => f.Label + "：已附图片"))),
+                        JsonText(use.Data,"contact"), JsonText(use.Data,"phone"), JsonText(use.Data,"startDate"),
+                        JsonText(use.Data,"endDate"), JsonText(use.Data,"state")];
+                };
+                break;
+            case "inspections":
+                title = "检查台账"; headers = ["编号", "检查日期", "场所", "经营使用", "网格", "检查类型", "检查人", "结果", "问题数", "完成数"];
+                select = """
+                    n.id,n.inspection_date,n.point_name,n.use_name,n.community_name,n.inspection_type_name,n.inspector,n.result,
+                    (SELECT COUNT(*) FROM active_issues x WHERE x.inspection_id=n.id),
+                    (SELECT COUNT(*) FROM active_issues x WHERE x.inspection_id=n.id AND x.status='closed')
+                    """;
+                source = $"""
+                    FROM active_inspections n WHERE n.inspection_date BETWEEN $from AND $to AND {InspectionGridFilter}
+                        AND ($type='' OR n.inspection_type_id=$type)
+                        AND ($status='' OR n.result=$status OR {InspectionRectifySql}=$status)
+                        AND ($q='' OR n.point_name LIKE $like OR n.use_name LIKE $like OR n.inspector LIKE $like OR n.notice_number LIKE $like)
+                    """;
+                id = "n.id";
+                ordering = "n.inspection_date DESC,n.rowid DESC";
+                project = r => [r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6),
+                    ReportStatus(r.GetString(7)), r.GetInt32(8).ToString(CultureInfo.InvariantCulture), r.GetInt32(9).ToString(CultureInfo.InvariantCulture)];
+                break;
+            case "issues":
+                title = "问题整改台账"; headers = ["编号", "发现日期", "场所", "问题", "整改要求", "责任单位", "整改期限", "状态", "完成日期"];
+                select = """
+                    x.id,n.inspection_date,n.point_name,x.description,x.requirement,x.responsible_unit,x.deadline,x.status,
+                    x.status<>'closed' AND x.deadline<$today,COALESCE(x.closed_date,'')
+                    """;
+                source = $"""
+                    FROM active_issues x JOIN active_inspections n ON n.id=x.inspection_id
+                    WHERE n.inspection_date BETWEEN $from AND $to AND {InspectionGridFilter}
+                        AND ($status='' OR x.status=$status OR ($status='overdue' AND x.status<>'closed' AND x.deadline<$today))
+                        AND ($q='' OR n.point_name LIKE $like OR x.description LIKE $like OR x.responsible_unit LIKE $like)
+                    """;
+                id = "x.id";
+                ordering = "x.deadline,x.rowid";
+                project = r => [r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6),
+                    ReportStatus(r.GetString(7)) + (r.GetInt32(8) == 1 ? "（超期）" : ""), r.GetString(9)];
+                break;
+            default: throw new ApiException(400, "不支持的台账类型。");
+        }
+
+        if (query.Kind is "inspections" or "issues")
+        {
+            var dateLabel = query.Kind == "issues" ? "发现日期" : "检查日期";
+            scope = $"{dateLabel}：{(query.From.Length == 0 ? "不限" : query.From)} 至 {(query.To.Length == 0 ? "不限" : query.To)}；" + scope;
+        }
+        if (search.Length > 0) scope += "；搜索：" + search;
+        if (query.TypeId.Length > 0 && query.Kind is "places" or "inspections")
+            scope += "；类型：" + (query.Kind == "inspections"
+                ? ListCommunityRecords("inspection-type", includeArchived: true).FirstOrDefault(x => x.Id == query.TypeId)?.Name
+                : GetPointTypes().FirstOrDefault(x => x.Id == query.TypeId)?.Name);
+
+        source += LedgerPointSql(query.Ids?.Length ?? 0, id);
+        parameters.AddRange(LedgerPointParameters(query.Ids));
+        int? total = null;
+        var page = 1;
+        var pageSize = 0;
+        var sql = "SELECT " + select + " " + source + " ORDER BY " + ordering;
+        if (query.PageSize > 0)
+        {
+            using var count = Command("SELECT COUNT(*) " + source, null, [.. parameters]);
+            total = Convert.ToInt32(count.ExecuteScalar());
+            (page, pageSize) = Paging(query.Page, query.PageSize);
+            page = Math.Min(page, Math.Max(1, (int)Math.Ceiling((double)total.Value / pageSize)));
+            parameters.Add(("$limit", pageSize));
+            parameters.Add(("$offset", (page - 1) * pageSize));
+            sql += " LIMIT $limit OFFSET $offset";
+        }
+        using var command = Command(sql, null, [.. parameters]);
+        using var rows = command.ExecuteReader();
+        var result = new List<string[]>();
+        while (rows.Read()) result.Add(project(rows));
+        if (query.Ids is { Length: > 0 }) scope += $"；已勾选 {total ?? result.Count} 条";
+        return new(title, scope, headers, [.. result], Total: total ?? result.Count, Page: page, PageSize: pageSize);
+    }
+}
