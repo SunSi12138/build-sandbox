@@ -184,10 +184,9 @@ try {
     await dialog.waitFor({ state: 'hidden' })
   }
   await page.unroute('**/api/system')
-  await navigate('/')
-  await page.reload()
   console.log('Checking the desktop map and place details')
-  await navigate('/map')
+  await page.locator('.sidebar-nav-link[href*="/map"]').click()
+  await page.waitForURL('**/#/map')
   await page.getByTestId('map-workspace').waitFor()
   await page.getByTestId('map-workspace').locator('canvas').first().waitFor({ state: 'attached' })
   await screenshot('map-desktop.png')
