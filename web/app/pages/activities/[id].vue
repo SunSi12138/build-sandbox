@@ -60,6 +60,7 @@ watch(id, () => { detail.value = null; void load() }, { immediate: true })
     <UAlert v-if="actionError && !deleteOpen" :description="actionError" color="error" variant="subtle" />
     <PageState :loading="loading" :error="error" @retry="load">
       <template v-if="detail">
+        <RecordRelations kind="activity" :id="id" :tags="detail.activity.tags" :matters="detail.activity.matters" :point-id="detail.activity.pointId" :point-name="detail.activity.pointName" @reassign="reassignOpen = true" @changed="load" />
         <section v-if="pendingLinkedIssues.length || remediationWithoutIssue" class="panel" aria-label="整改后续操作">
           <div class="panel-head"><h2 class="section-title">下一步：登记整改反馈</h2></div>
           <div class="panel-body space-y-2">
@@ -83,8 +84,7 @@ watch(id, () => { detail.value = null; void load() }, { immediate: true })
             <div v-if="detail.activity.participantCount !== null"><dt>参加人数</dt><dd>{{ detail.activity.participantCount }} 人</dd></div>
           </dl></div>
         </section>
-        <RecordRelations kind="activity" :id="id" :tags="detail.activity.tags" :matters="detail.activity.matters" @changed="load" />
-        <section v-if="detail.activity.pointId || detail.activity.remediation" class="panel"><div class="panel-body"><dl class="detail-grid"><div v-if="detail.activity.pointId" class="detail-wide"><dt>关联点位</dt><dd><NuxtLink :to="`/points/${detail.activity.pointId}`" class="text-primary">{{ detail.activity.pointName }}</NuxtLink></dd></div><template v-if="detail.activity.remediation"><div><dt>整治类别</dt><dd>{{ detail.activity.remediation.typeName }}</dd></div><div v-if="detail.activity.remediation.vehicleCount !== null"><dt>出动车辆</dt><dd>{{ detail.activity.remediation.vehicleCount }} 辆</dd></div><div v-if="detail.activity.remediation.garbageTons !== null"><dt>清运垃圾</dt><dd>{{ detail.activity.remediation.garbageTons }} 吨</dd></div><div v-if="detail.activity.remediation.areaSqm !== null"><dt>清理面积</dt><dd>{{ detail.activity.remediation.areaSqm }} ㎡</dd></div></template></dl></div></section>
+        <section v-if="detail.activity.remediation" class="panel"><div class="panel-body"><dl class="detail-grid"><template v-if="detail.activity.remediation"><div><dt>整治类别</dt><dd>{{ detail.activity.remediation.typeName }}</dd></div><div v-if="detail.activity.remediation.vehicleCount !== null"><dt>出动车辆</dt><dd>{{ detail.activity.remediation.vehicleCount }} 辆</dd></div><div v-if="detail.activity.remediation.garbageTons !== null"><dt>清运垃圾</dt><dd>{{ detail.activity.remediation.garbageTons }} 吨</dd></div><div v-if="detail.activity.remediation.areaSqm !== null"><dt>清理面积</dt><dd>{{ detail.activity.remediation.areaSqm }} ㎡</dd></div></template></dl></div></section>
         <section v-if="detail.activity.relatedIssues.length" class="panel"><div class="panel-head"><h2 class="section-title">相关整改问题</h2></div><NuxtLink v-for="issue in detail.activity.relatedIssues" :key="issue.id" :to="{ path: `/inspections/${issue.inspectionId}`, query: { issue: issue.id } }" class="list-row">{{ issue.pointName }} · {{ issue.description }}</NuxtLink></section>
         <section class="panel"><div class="panel-head"><h2 class="section-title">开展情况</h2></div><p class="panel-body whitespace-pre-wrap">{{ detail.activity.content }}</p></section>
         <section v-if="detail.activity.outcome" class="panel"><div class="panel-head"><h2 class="section-title">活动成效</h2></div><p class="panel-body whitespace-pre-wrap">{{ detail.activity.outcome }}</p></section>
@@ -93,11 +93,11 @@ watch(id, () => { detail.value = null; void load() }, { immediate: true })
       </template>
     </PageState>
     <PointReassignDialog
-      v-if="detail?.activity.pointId"
+      v-if="detail"
       v-model:open="reassignOpen"
       kind="activity"
       :record-id="id"
-      :current-point-id="detail.activity.pointId"
+      :current-point-id="detail.activity.pointId || ''"
       :current-point-name="detail.activity.pointName"
       :linked-issue-count="detail.activity.relatedIssues.length"
       @saved="reassignmentSaved"

@@ -60,7 +60,7 @@ function validate(): FormError[] {
 async function save() {
   if (saving.value || loading.value || validate().length) return
   saving.value = true; error.value = ''
-  const body: MatterWriteRequest = { ...state, pointId: state.pointId || null, deadline: state.deadline || null }
+  const body: MatterWriteRequest = { ...state, pointId: props.initial ? undefined : state.pointId || null, deadline: state.deadline || null }
   try { const matter = await $fetch<MatterDto>(props.initial ? `/api/matters/${props.initial.id}` : '/api/matters', { method: props.initial ? 'PUT' : 'POST', body, retry: 0 }); completed.value = true; if (!props.initial) drafts.clear(); emit('saved', matter) }
   catch (cause) { error.value = errorMessage(cause) } finally { saving.value = false }
 }
@@ -77,7 +77,7 @@ onBeforeUnmount(() => { persistDraft(); window.removeEventListener('beforeunload
 <UFormField label="来源" name="source" required><USelect v-model="state.source" :items="matterSources" class="w-full" :disabled="saving || loading" data-testid="matter-source" /></UFormField>
 <UFormField label="接收日期" name="receivedDate" required><UInput v-model="state.receivedDate" type="date" :max="todayLocal()" class="w-full" :disabled="saving || loading" /></UFormField>
 <UFormField label="事项内容" name="content" required class="field-full"><UTextarea v-model="state.content" :rows="5" :maxlength="12000" class="w-full" :disabled="saving || loading" data-testid="matter-content" /></UFormField>
-<UFormField label="关联点位" class="field-full"><PointSelect v-model="state.pointId" :disabled="saving || loading" /></UFormField>
+<UFormField v-if="!initial" label="关联点位" class="field-full"><PointSelect v-model="state.pointId" :disabled="saving || loading" /></UFormField>
 <UFormField label="涉及地点" class="field-full"><UInput v-model="state.location" :maxlength="1000" class="w-full" :disabled="saving || loading" /></UFormField>
 <UFormField label="办理期限" name="deadline"><UInput v-model="state.deadline" type="date" :min="state.receivedDate" class="w-full" :disabled="saving || loading" /></UFormField>
 <UFormField label="经办人"><NameTagsInput v-model="state.handler" :maxlength="200" :disabled="saving || loading" /></UFormField>

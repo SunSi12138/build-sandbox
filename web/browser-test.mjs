@@ -612,7 +612,7 @@ try {
     const matter = await api('/matters', { method: 'POST', body: { title: '点位关联编辑验证事项', source: 'public', receivedDate: bootstrap.today, content: '关联后仍保留原状态' } })
     await page.goto(origin + '/#/points/' + point.id, { waitUntil: 'networkidle' })
     await page.getByRole('heading', { name: '基本信息', exact: true }).waitFor()
-    assert.deepEqual((await page.locator('.page-stack > section .section-title').allTextContents()).slice(0, 3), ['标签与事项', '基本信息', '现场图片'])
+    assert.deepEqual((await page.locator('.page-stack > section .section-title').allTextContents()).slice(0, 3), ['标签与关联', '基本信息', '现场图片'])
     await page.getByRole('button', { name: '编辑关联', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '编辑关联', exact: true })
     await dialog.getByLabel('关联事项', { exact: true }).click()
