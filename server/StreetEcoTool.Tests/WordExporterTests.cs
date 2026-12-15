@@ -614,6 +614,28 @@ public sealed class WordExporterTests
     }
 
     [Fact]
+    public void SparseComparisonKeepsMissingFirstMatchAndSeparatesExtraPhotos()
+    {
+        using var files = new TemporaryFiles();
+        var detail = ClosedInspection();
+        var issue = detail.Issues[0];
+        detail = detail with { IssueDetails = [new(issue, detail.Inspection, [], [new("f", "feedback", "2026-10-12", "已处理", [])])] };
+        var originals = new[] { files.Photo('a', "site", 600, 400, issue.Id), files.Photo('b', "site", 600, 400, issue.Id) }
+            .OrderBy(p => p.Photo.UploadedAt, StringComparer.Ordinal).ThenBy(p => p.Photo.Id, StringComparer.Ordinal).ToArray();
+        var paired = files.Photo('c', "after", 600, 400, issue.Id);
+        var extra = files.Photo('d', "after", 600, 400, issue.Id);
+        WordPhoto[] photos = [.. originals, extra with { Photo = extra.Photo with { ActionId = "f" } },
+            paired with { Photo = paired.Photo with { ActionId = "f", SitePhotoId = originals[1].Photo.Id } }];
+        using var package = new Package(Render(stream => WordExporter.WriteRectificationRecord(stream, detail, Settings(), photos)));
+        var document = package.Xml("word/document.xml");
+        var rows = document.Descendants(W + "tr").Where(row => row.Descendants(W + "drawing").Any()).ToArray();
+        Assert.Single(rows[0].Descendants(W + "drawing"));
+        Assert.Equal(2, rows[1].Descendants(W + "drawing").Count());
+        Assert.Contains("补充照片", Text(document));
+        Assert.Equal(4, package.Media.Length);
+    }
+
+    [Fact]
     public void PhotoTablesRepeatContextAndUseActionOrderRatherThanBackfilledDates()
     {
         using var files = new TemporaryFiles();

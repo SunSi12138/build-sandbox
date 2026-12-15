@@ -414,12 +414,24 @@ public static class WordExporter
             foreach (var photo in selected) assigned.Add(photo.Photo.Id);
             var heading = (feedback ? "整改后 · 第 " : "复查 · 第 ") + Number(round) +
                 (feedback ? " 次反馈 · " : " 次复查 · ") + action.Date;
-            if (feedback && !siteShown)
+            var paired = selected.Where(photo => photo.Photo.SitePhotoId is not null)
+                .ToDictionary(photo => photo.Photo.SitePhotoId!, StringComparer.Ordinal);
+            // A missing match leaves an empty cell. Never shift the next photo up.
+            var originals = site.Where(photo => paired.ContainsKey(photo.Photo.Id)).ToArray();
+            if (originals.Length > 0)
             {
-                document.Comparison(site, selected, "整改前", heading, context);
+                var left = siteShown ? originals : site;
+                document.Comparison(left, left.Select(photo => paired.GetValueOrDefault(photo.Photo.Id)).ToArray(),
+                    "整改前", heading, context);
                 siteShown = true;
             }
-            else document.Gallery(selected.Select(photo => (photo, "")).ToArray(), context + "\n" + heading);
+            else if (!siteShown && site.Length > 0)
+            {
+                document.Gallery(site.Select(photo => (photo, "")).ToArray(), context + "\n整改前 · 现场");
+                siteShown = true;
+            }
+            var extra = selected.Where(photo => !originals.Any(s => s.Photo.Id == photo.Photo.SitePhotoId));
+            document.Gallery(extra.Select(photo => (photo, "")).ToArray(), context + "\n" + heading + " · 补充照片");
         }
         if (!siteShown) document.Gallery(site.Select(photo => (photo, "")).ToArray(), context + "\n整改前 · 现场");
         foreach (var phase in new[] { "after", "review" })
@@ -738,7 +750,7 @@ public static class WordExporter
             End(); Paragraph("", "TableGap");
         }
 
-        public void Comparison(WordPhoto[] before, WordPhoto[] after, string beforeHeading, string afterHeading, string? context = null)
+        public void Comparison(WordPhoto[] before, WordPhoto?[] after, string beforeHeading, string afterHeading, string? context = null)
         {
             var count = Math.Max(before.Length, after.Length);
             if (count == 0) return;
@@ -752,7 +764,7 @@ public static class WordExporter
                 {
                     CellStart(widths[column]);
                     var photos = column == 0 ? before : after;
-                    if (index < photos.Length) PhotoCell(photos[index], "", widths[column] - 200);
+                    if (index < photos.Length && photos[index] is { } photo) PhotoCell(photo, "", widths[column] - 200);
                     else Paragraph("", "Photo");
                     End();
                 }
