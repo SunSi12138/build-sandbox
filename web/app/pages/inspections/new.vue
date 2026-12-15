@@ -65,6 +65,8 @@ const storageError = ref('')
 const unreadableDraft = ref(false)
 const lastSavedAt = ref<number | null>(null)
 const selectedPoint = ref<PointDto | null>(null)
+const selectedPointDetail = shallowRef<PointDetailDto | null>(null)
+const historyBusy = ref(false)
 const pointError = ref('')
 const pointPickerOpen = ref(true)
 const communities = computed(() => (bootstrap.value?.communities ?? []).map(item => ({ label: item.name, value: item.id })))
@@ -101,7 +103,7 @@ const issuePhotosFailed = reactive<Record<string, boolean>>({})
 const photosFailed = computed(() => temporaryPhotoFailed.value || scopePhotosFailed.value || overallPhotosFailed.value || draft.issues.some(issue => issuePhotosFailed[issue.key]))
 const uploadsBusy = computed(() => temporaryPhotoBusy.value || scopePhotosBusy.value || overallPhotosBusy.value || Object.values(issuePhotosBusy).some(Boolean))
 const photoCount = computed(() => draft.photos.length + draft.issues.reduce((count, issue) => count + issue.photos.length, 0))
-const formDisabled = computed(() => saving.value || initializing.value || conflictOpen.value || sharedConflictOpen.value || !!loadError.value)
+const formDisabled = computed(() => saving.value || historyBusy.value || initializing.value || conflictOpen.value || sharedConflictOpen.value || !!loadError.value)
 // Empty arrays/objects are truthy. Only meaningful business values make a
 // draft worth recovering; merely switching to the temporary-place tab does not.
 const hasValues = (fields: Record<string, string | number>) =>
@@ -223,6 +225,7 @@ watch(pointSearch, () => {
 function selectPoint(point: PointDto) {
   const previousCommunity = selectedPoint.value?.communityName
   if (draft.pointId !== point.id) {
+    selectedPointDetail.value = null
     draft.scope.useId = ''
     draft.planId = ''
   }
@@ -240,7 +243,10 @@ async function fetchSelectedPoint(id: string) {
   pointError.value = ''
   try {
     const result = await $fetch<PointDetailDto>(`/api/points/${encodeURIComponent(id)}`)
-    if (draft.pointId === id) selectPoint(result.point)
+    if (draft.pointId === id) {
+      selectPoint(result.point)
+      selectedPointDetail.value = result
+    }
   } catch (error) {
     if (draft.pointId !== id) return
     pointError.value = errorMessage(error)
@@ -400,6 +406,7 @@ function clearDraft(pointId = '') {
   saveError.value = ''
   Object.assign(draft, emptyDraft(pointId))
   selectedPoint.value = null
+  selectedPointDetail.value = null
   pointPickerOpen.value = true
   pointError.value = ''
   persistDraft()
@@ -461,7 +468,7 @@ function validationFailed() {
 }
 
 async function saveInspection() {
-  if (saving.value) return
+  if (formDisabled.value) return
   saveError.value = ''
   if (uploadsBusy.value || photosFailed.value) { saveError.value = '还有照片未上传完成或上传失败，请重试、移除失败照片后保存。'; return }
   if (validate(draft).length) { validationFailed(); return }
@@ -505,7 +512,7 @@ onBeforeRouteLeave(() => {
 
 function beforeUnload(event: BeforeUnloadEvent) {
   persistDraft()
-  if (!saved && (uploadsBusy.value || saving.value)) { event.preventDefault(); event.returnValue = '' }
+  if (!saved && (uploadsBusy.value || saving.value || historyBusy.value)) { event.preventDefault(); event.returnValue = '' }
 }
 function onVisibilityChange() { if (document.visibilityState === 'hidden') persistDraft() }
 
@@ -549,6 +556,12 @@ const moreActions = computed(() => [{label:'打开草稿箱',to:'/drafts'}, {lab
             </div>
           </section>
           <InspectionScope v-model="draft.scope" @register-issue="registerItemIssue" @invalid-use="scopeInvalid=$event" :point-id="draft.pointMode === 'regular' ? draft.pointId : ''" :disabled="formDisabled" @busy="scopePhotosBusy=$event" @failed="scopePhotosFailed=$event" />
+          <InspectionHistory
+            v-if="draft.pointMode === 'regular' && selectedPoint && !scopeInvalid"
+            :key="selectedPoint.id" :point-id="selectedPoint.id" :initial="selectedPointDetail"
+            :use-id="draft.scope.useId" :type-id="draft.scope.inspectionTypeId" :date="draft.date"
+            :disabled="saving || uploadsBusy" @refreshed="selectedPointDetail=$event" @busy="historyBusy=$event"
+          />
           <section class="form-section"><h2>检查信息</h2><div class="field-grid"><UFormField name="date" label="检查日期" required><UInput v-model="draft.date" type="date" :max="today" class="w-full" :disabled="formDisabled" data-testid="inspection-date" /></UFormField><UFormField name="inspector" label="检查人" required><NameTagsInput v-model="draft.inspector" :maxlength="100" class="w-full" :disabled="formDisabled" data-testid="inspection-inspector" /></UFormField></div></section>
           <section class="form-section"><h2>检查结果</h2><UFormField name="result"><div class="chip-row"><UButton type="button" color="neutral" variant="ghost" class="filter-chip" :aria-pressed="draft.result === 'normal'" :disabled="formDisabled || uploadsBusy" data-testid="inspection-result-normal" @click="chooseResult('normal')">未发现问题</UButton><UButton type="button" color="neutral" variant="ghost" class="filter-chip" :aria-pressed="draft.result === 'issues'" :disabled="formDisabled || uploadsBusy" data-testid="inspection-result-issues" @click="chooseResult('issues')">发现问题</UButton><UButton type="button" color="neutral" variant="ghost" class="filter-chip" :aria-pressed="draft.result === 'incomplete'" :disabled="formDisabled || uploadsBusy" @click="chooseResult('incomplete')">未完成检查</UButton></div></UFormField>
             <UFormField v-if="draft.result === 'incomplete'" label="未完成原因" required class="mt-3"><UInput v-model="draft.scope.incompleteReason" placeholder="例如：关门、无法进入" class="w-full" /></UFormField>
@@ -558,7 +571,7 @@ const moreActions = computed(() => [{label:'打开草稿箱',to:'/drafts'}, {lab
           <section class="form-section"><UFormField name="notes" label="备注"><UTextarea v-model="draft.notes" :rows="3" :maxlength="8000" autoresize class="w-full" :disabled="formDisabled" /></UFormField></section>
         </div>
         <UAlert v-if="saveError" :description="saveError" color="error" variant="subtle" />
-        <div class="form-actions"><p class="draft-state" aria-live="polite">{{ photosFailed ? '有照片未完成，请重试或移除' : uploadsBusy ? '照片处理中' : draftSavedTime ? `已在本机暂存 ${draftSavedTime}` : '尚未暂存' }}</p><UButton type="submit" data-testid="inspection-save" label="保存检查记录" :loading="saving" :disabled="uploadsBusy || photosFailed || scopeInvalid || (draft.pointMode === 'regular' && (!selectedPoint || selectedPoint.disabled))" /></div>
+        <div class="form-actions"><p class="draft-state" aria-live="polite">{{ photosFailed ? '有照片未完成，请重试或移除' : uploadsBusy ? '照片处理中' : draftSavedTime ? `已在本机暂存 ${draftSavedTime}` : '尚未暂存' }}</p><UButton type="submit" data-testid="inspection-save" label="保存检查记录" :loading="saving" :disabled="formDisabled || uploadsBusy || photosFailed || scopeInvalid || (draft.pointMode === 'regular' && (!selectedPoint || selectedPoint.disabled))" /></div>
       </UForm>
     </PageState>
     <UModal v-model:open="destructiveOpen" :title="destructiveTitle" :description="destructiveDescription"><template #footer><UButton type="button" label="取消" color="neutral" variant="outline" @click="destructiveOpen = false" /><UButton type="button" :label="destructiveAction === 'clear' ? '清空' : destructiveAction === 'normal' ? '改为正常' : '移除'" color="error" @click="confirmDestructiveAction" /></template></UModal>
