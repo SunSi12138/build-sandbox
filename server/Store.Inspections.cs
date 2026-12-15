@@ -25,8 +25,8 @@ public sealed partial class Store
          ,n.voided,n.void_reason,n.extra_values,n.field_snapshot
         FROM active_inspections n JOIN points pt ON pt.id=n.point_id
         """;
-    private const string InspectionWhere = """
-        WHERE ($point='' OR n.point_id=$point) AND ($community='' OR n.community_id=$community)
+    private const string InspectionWhere = $"""
+        WHERE ($point='' OR n.point_id=$point) AND {InspectionGridFilter}
         AND ($from='' OR n.inspection_date>=$from) AND ($to='' OR n.inspection_date<=$to)
         AND ($q='' OR n.point_name LIKE $like OR n.notice_number LIKE $like OR n.inspector LIKE $like)
         AND ($type='' OR n.type_id=$type) AND ($temporary=0 OR pt.temporary=1)

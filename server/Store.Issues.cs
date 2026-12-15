@@ -15,8 +15,8 @@ public sealed partial class Store
          ,CASE WHEN x.voided=1 OR n.voided=1 THEN 1 ELSE 0 END,CASE WHEN n.voided=1 THEN n.void_reason ELSE x.void_reason END
         FROM active_issues x JOIN active_inspections n ON n.id=x.inspection_id
         """;
-    private const string IssueWhere = """
-        WHERE ($status='' OR x.status=$status) AND ($community='' OR n.community_id=$community)
+    private const string IssueWhere = $"""
+        WHERE ($status='' OR x.status=$status) AND {InspectionGridFilter}
         AND ($point='' OR n.point_id=$point) AND ($inspection='' OR x.inspection_id=$inspection)
         AND ($overdue=0 OR (x.status<>'closed' AND x.deadline<$today))
         AND ($soon=0 OR (x.status<>'closed' AND x.deadline>=$today AND x.deadline<=$through))
@@ -93,7 +93,7 @@ public sealed partial class Store
             from = DateText(from, "开始日期");
             to = DateText(to, "结束日期");
             CheckDateRange(from, to);
-            return ReadIssueList("WHERE n.inspection_date>=$from AND n.inspection_date<=$to AND ($community='' OR n.community_id=$community)" + LedgerPointSql(pointIds?.Length ?? 0, "n.point_id") + " ORDER BY n.inspection_date,n.rowid,x.rowid;",
+            return ReadIssueList($"WHERE n.inspection_date>=$from AND n.inspection_date<=$to AND {InspectionGridFilter}" + LedgerPointSql(pointIds?.Length ?? 0, "n.point_id") + " ORDER BY n.inspection_date,n.rowid,x.rowid;",
                 Today, [("$from", from), ("$to", to), ("$community", communityId ?? ""), .. LedgerPointParameters(pointIds)]);
         }
     }

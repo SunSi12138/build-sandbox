@@ -25,7 +25,9 @@ public sealed partial class Store
             string title; string[] headers;
             ReportSection[]? sections = null;
             bool Match(string value) => string.IsNullOrEmpty(query.Search) || value.Contains(query.Search, StringComparison.OrdinalIgnoreCase);
-            var scope = $"网格：{GetCommunities().FirstOrDefault(x => x.Id == query.CommunityId)?.Name ?? "全部"}；状态：{ReportStatus(query.Status)}";
+            var scopeName = query.CommunityId.Length == 0 ? "全部" :
+                (GetCommunities().FirstOrDefault(x => x.Id == query.CommunityId)?.Name ?? "未知网格") + "（含下级）";
+            var scope = $"网格：{scopeName}；状态：{ReportStatus(query.Status)}";
             if (query.Kind == "statistics")
             {
                 title = "工作统计"; headers = ["编号", "分组", "在用场所", "已查场所", "检查次数", "未完成检查", "问题数", "已完成整改", "尚未完成且超期"];
@@ -69,10 +71,10 @@ public sealed partial class Store
             else if (query.Kind == "uses")
             {
                 title = "经营使用台账"; headers = ["编号", "场所", "位置", "名称", "用途", "用途信息", "联系人", "电话", "开始日期", "结束日期", "状态"];
+                var places = ReportPlaces(query.CommunityId);
                 foreach (var record in ListCommunityRecords("use", includeArchived: true))
                 {
-                    var point = GetPointInternal(record.ParentId);
-                    if (query.CommunityId.Length > 0 && point.CommunityId != query.CommunityId || !Match(record.Name + point.Name)) continue;
+                    if (!places.TryGetValue(record.ParentId, out var point) || !Match(record.Name + point.Name)) continue;
                     var state = JsonText(record.Data, "state");
                     if (query.Status.Length > 0 && query.Status != state) continue;
                     var purposes = PurposeName(record.Data);
@@ -83,7 +85,7 @@ public sealed partial class Store
             else if (query.Kind == "inspections")
             {
                 title = "检查台账"; headers = ["编号", "检查日期", "场所", "经营使用", "网格", "检查类型", "检查人", "结果", "问题数", "完成数"];
-                var records = ReadInspectionList("WHERE n.inspection_date>=$from AND n.inspection_date<=$to AND ($grid='' OR n.community_id=$grid) ORDER BY n.inspection_date DESC,n.rowid DESC;", [("$from", from), ("$to", to), ("$grid", query.CommunityId)]);
+                var records = ReadInspectionList($"WHERE n.inspection_date>=$from AND n.inspection_date<=$to AND {InspectionGridFilter} ORDER BY n.inspection_date DESC,n.rowid DESC;", [("$from", from), ("$to", to), ("$community", query.CommunityId)]);
                 foreach (var x in records)
                 {
                     if (!Match(x.PointName + x.UseName + x.Inspector) || query.Status.Length > 0 && query.Status != x.Result && query.Status != x.RectifyStatus || query.TypeId.Length > 0 && query.TypeId != x.InspectionTypeId) continue;
@@ -94,7 +96,7 @@ public sealed partial class Store
             else if (query.Kind == "issues")
             {
                 title = "问题整改台账"; headers = ["编号", "发现日期", "场所", "问题", "整改要求", "责任单位", "整改期限", "状态", "完成日期"];
-                var records = ReadIssueList("WHERE n.inspection_date>=$from AND n.inspection_date<=$to AND ($grid='' OR n.community_id=$grid) ORDER BY x.deadline,x.rowid;", Today, [("$from", from), ("$to", to), ("$grid", query.CommunityId)]);
+                var records = ReadIssueList($"WHERE n.inspection_date>=$from AND n.inspection_date<=$to AND {InspectionGridFilter} ORDER BY x.deadline,x.rowid;", Today, [("$from", from), ("$to", to), ("$community", query.CommunityId)]);
                 foreach (var x in records)
                 {
                     if (!Match(x.PointName + x.Description + x.ResponsibleUnit)) continue;
@@ -107,6 +109,7 @@ public sealed partial class Store
             {
                 title = "检查安排进度"; headers = ["安排编号", "安排名称", "检查人员", "检查类型", "开始日期", "完成期限", "场所", "网格", "进度", "检查日期"];
                 var types = ListCommunityRecords("inspection-type", includeArchived: true);
+                var places = ReportPlaces(query.CommunityId);
                 foreach (var plan in ListCommunityRecords("plan", includeArchived: true))
                 {
                     if (query.PlanId.Length > 0 && plan.Id != query.PlanId || !Match(plan.Name + JsonText(plan.Data, "inspector"))) continue;
@@ -115,8 +118,7 @@ public sealed partial class Store
                     var ids = plan.Data.GetProperty("pointIds").EnumerateArray().Select(x => x.GetString()!).Distinct().ToArray();
                     foreach (var id in ids)
                     {
-                        var point = GetPointInternal(id);
-                        if (query.CommunityId.Length > 0 && point.CommunityId != query.CommunityId) continue;
+                        if (!places.TryGetValue(id, out var point)) continue;
                         using var checkedQuery = Command("SELECT MAX(inspection_date) FROM active_inspections WHERE point_id=$point AND result<>'incomplete' AND inspection_date>=$from AND inspection_date<=$to AND ($type='' OR inspection_type_id=$type);", null, ("$point", id), ("$from", start), ("$to", end), ("$type", type));
                         var date = checkedQuery.ExecuteScalar() as string ?? "";
                         var status = plan.Archived ? "archived" : date.Length > 0 ? "completed" : string.CompareOrdinal(Today, end) > 0 ? "overdue" : "pending";
@@ -140,6 +142,15 @@ public sealed partial class Store
             return new(title, scope, headers, [.. rows], sections);
         }
     }
+    private Dictionary<string, (string Name, string CommunityName)> ReportPlaces(string communityId)
+    {
+        using var command = Command($"SELECT p.id,p.name,c.name FROM points p JOIN communities c ON c.id=p.community_id WHERE {PointGridFilter}", null, ("$community", communityId));
+        using var rows = command.ExecuteReader();
+        var places = new Dictionary<string, (string Name, string CommunityName)>(StringComparer.Ordinal);
+        while (rows.Read()) places.Add(rows.GetString(0), (rows.GetString(1), rows.GetString(2)));
+        return places;
+    }
+
     private static string ReportStatus(string s) => s switch { "" or "all" => "全部", "pending" => "待整改", "feedback" => "待复查", "closed" => "已完成", "overdue" => "已超期", "true" => "已停用", "false" => "使用中", "normal" => "未发现问题", "issues" => "发现问题", "incomplete" => "未完成检查", _ => s };
     public void MapReportApi(WebApplication app)
     {

@@ -62,10 +62,10 @@ public sealed partial class Store
         (SELECT COUNT(*) FROM community_history h WHERE h.kind='campaign' AND h.record_id=c.id)
         FROM campaigns c JOIN points pt ON pt.id=c.point_id
         """;
-    private const string CampaignWhere = """
+    private const string CampaignWhere = $"""
         WHERE ($q='' OR c.name LIKE $like OR c.location LIKE $like OR c.point_name LIKE $like)
         AND ($point='' OR c.point_id=$point)
-        AND ($community='' OR c.community_id=$community) AND ($type='' OR c.type_id=$type)
+        AND {CampaignGridFilter} AND ($type='' OR c.type_id=$type)
         AND ($from='' OR c.campaign_date>=$from) AND ($to='' OR c.campaign_date<=$to)
         """;
 
