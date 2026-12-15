@@ -5,7 +5,7 @@ namespace StreetEcoTool;
 
 public sealed record GeoShape(string Type, double[][] Coordinates, double[][][]? Areas = null);
 public sealed record ShapeWrite(GeoShape Shape, int Revision = 0);
-public sealed record MapUseLabel(string Id, string Name, string PurposeName, string Icon);
+public sealed record MapUseLabel(string Id, string Name, string PurposeName, string Icon, string Contact = "");
 public sealed record MapFeatureDto(string Id, string Kind, string Name, string CommunityId, GeoShape Shape, int Revision, int OpenIssues = 0, bool Disabled = false, string TypeId = "", string Color = "#087f70", string[]? PurposeIds = null, MapUseLabel[]? Uses = null,
     int PointRevision = 0, int InspectionCount = 0, int IssueCount = 0, int OverdueCount = 0, int AwaitingReview = 0,
     string? LastInspectionDate = null, string Address = "", string Contact = "");

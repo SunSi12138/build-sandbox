@@ -129,7 +129,7 @@ public sealed partial class Store
                 var labels = uses[pointId].Select(x =>
                 {
                     var purpose = purposes.GetValueOrDefault(JsonText(x.Data, "purposeId"));
-                    return new MapUseLabel(x.Id, x.Name, purpose?.Name ?? "未分类", purpose is null ? "📌" : JsonText(purpose.Data, "icon"));
+                    return new MapUseLabel(x.Id, x.Name, purpose?.Name ?? "未分类", purpose is null ? "📌" : JsonText(purpose.Data, "icon"), JsonText(x.Data, "contact"));
                 }).ToArray();
                 features.Add(new(pointId, "point", rows.GetString(1), rows.GetString(2), shape,
                     rows.GetInt32(7), rows.GetInt32(8), rows.GetInt32(5) != 0, rows.GetString(9), rows.GetString(10), ids, labels,

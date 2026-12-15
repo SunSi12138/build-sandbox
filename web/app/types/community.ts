@@ -1,5 +1,5 @@
 export interface GeoShape { type: 'Point' | 'Polygon' | 'MultiPolygon'; coordinates: number[][]; areas?: number[][][] | null }
-export interface MapFeature { id: string; kind: 'point' | 'grid'; name: string; communityId: string; shape: GeoShape; revision: number; openIssues: number; disabled: boolean; typeId?: string; color?: string; purposeIds?: string[]; uses?: { id: string; name: string; purposeName: string; icon: string }[]
+export interface MapFeature { id: string; kind: 'point' | 'grid'; name: string; communityId: string; shape: GeoShape; revision: number; openIssues: number; disabled: boolean; typeId?: string; color?: string; purposeIds?: string[]; uses?: { id: string; name: string; purposeName: string; icon: string; contact?: string }[]
   pointRevision?: number; inspectionCount?: number; issueCount?: number; overdueCount?: number
   awaitingReview?: number; lastInspectionDate?: string | null; address?: string; contact?: string
 }
