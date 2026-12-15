@@ -52,16 +52,18 @@ export interface IssueDto {
 }
 export interface IssueDetailDto { issue: IssueDto; inspection: InspectionDto; photos: PhotoDto[]; actions: IssueActionDto[] }
 export interface IssueActionDto { id: string; kind: 'feedback' | 'review' | 'return'; date: string; notes: string; photos: PhotoDto[] }
-export interface FeedbackRequest { date: string; notes: string; photoIds?: string[] }
-export interface ReviewRequest { date: string; conclusion: string; photoIds?: string[] }
-export interface IssueActionUpdateRequest { date: string; notes: string; photoIds?: string[] }
+export interface FeedbackRequest { date: string; notes: string; photoIds?: string[]; photoPairs?: PhotoPair[] }
+export interface ReviewRequest { date: string; conclusion: string; photoIds?: string[]; photoPairs?: PhotoPair[] }
+export interface IssueActionUpdateRequest { date: string; notes: string; photoIds?: string[]; photoPairs?: PhotoPair[] }
 export interface ReturnIssueRequest { reason?: string }
+export interface PhotoPair { photoId: string; sitePhotoId: string }
 export interface PhotoDto {
+  sitePhotoId?: string | null
   id: string; width: number; height: number; phase: PhotoPhase; url: string; uploadedAt: string
   inspectionId: string | null; issueId: string | null; actionId: string | null
   pointId: string | null; activityId: string | null; hasThumb: boolean
 }
-export interface PhotoUploadDto { id: string; width: number; height: number }
+export interface PhotoUploadDto { sitePhotoId?: string | null; id: string; width: number; height: number }
 export interface IssueReminderGroupDto { count: number; items: IssueDto[] }
 export interface PointReminderGroupDto { count: number; items: PointDto[] }
 export interface DashboardDto {

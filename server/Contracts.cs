@@ -37,11 +37,12 @@ public sealed record InspectionDetailDto(InspectionDto Inspection, IssueDto[] Is
 public sealed record IssueDto(string Id, string InspectionId, string PointId, string PointName, string CommunityId, string CommunityName, string InspectionDate, string Description, string Requirement, string Deadline, string ResponsibleUnit, string Status, string? FeedbackDate, string FeedbackNotes, string? ReviewDate, string ReviewConclusion, string? ClosedDate, bool Overdue, string IssueTypeId = "", string IssueTypeName = "") { public MatterLinkDto[] Matters { get; init; } = []; }
 public sealed record IssueDetailDto(IssueDto Issue, InspectionDto Inspection, PhotoDto[] Photos, IssueActionDto[] Actions);
 public sealed record IssueActionDto(string Id, string Kind, string Date, string Notes, PhotoDto[] Photos);
-public sealed record FeedbackRequest(string Date, string Notes, string[]? PhotoIds = null);
-public sealed record ReviewRequest(string Date, string Conclusion, string[]? PhotoIds = null);
-public sealed record IssueActionUpdateRequest(string Date, string Notes, string[]? PhotoIds = null);
+public sealed record PhotoPair(string PhotoId, string SitePhotoId);
+public sealed record FeedbackRequest(string Date, string Notes, string[]? PhotoIds = null, PhotoPair[]? PhotoPairs = null);
+public sealed record ReviewRequest(string Date, string Conclusion, string[]? PhotoIds = null, PhotoPair[]? PhotoPairs = null);
+public sealed record IssueActionUpdateRequest(string Date, string Notes, string[]? PhotoIds = null, PhotoPair[]? PhotoPairs = null);
 public sealed record ReturnIssueRequest(string? Reason = null);
-public sealed record PhotoDto(string Id, int Width, int Height, string Phase, string Url, string UploadedAt, string? InspectionId = null, string? IssueId = null, string? ActionId = null, string? PointId = null, bool HasThumb = false, string? ActivityId = null);
+public sealed record PhotoDto(string Id, int Width, int Height, string Phase, string Url, string UploadedAt, string? InspectionId = null, string? IssueId = null, string? ActionId = null, string? PointId = null, bool HasThumb = false, string? ActivityId = null, string? SitePhotoId = null);
 public sealed record PhotoUploadDto(string Id, int Width, int Height);
 public sealed record IssueReminderGroupDto(int Count, IssueDto[] Items);
 public sealed record PointReminderGroupDto(int Count, PointDto[] Items);
@@ -59,9 +60,9 @@ public sealed record PointStatusRequest(bool? Disabled);
 public sealed record PointPromoteRequest(string Frequency = "irregular");
 public sealed record InspectionUpdateRequest(string Date, string Inspector, string? NoticeNumber = null, string? Notes = null, string? Source = null, string[]? PhotoIds = null);
 public sealed record InspectionCountsDto(int All, int None, int Pending, int Feedback, int Closed, int IssueCount);
-public sealed record InspectionFeedbackItem(string IssueId, string Notes, string[]? PhotoIds = null);
+public sealed record InspectionFeedbackItem(string IssueId, string Notes, string[]? PhotoIds = null, PhotoPair[]? PhotoPairs = null);
 public sealed record InspectionFeedbackRequest(string Date, InspectionFeedbackItem[] Items);
-public sealed record InspectionReviewItem(string IssueId, string Conclusion, string[]? PhotoIds = null);
+public sealed record InspectionReviewItem(string IssueId, string Conclusion, string[]? PhotoIds = null, PhotoPair[]? PhotoPairs = null);
 public sealed record InspectionReviewRequest(string Date, InspectionReviewItem[] Items);
 public sealed record CampaignTypeDto(string Id, string Name);
 public sealed record CampaignTypeWriteRequest(string Name);

@@ -46,7 +46,7 @@ public sealed partial class Store
 {
     private const string PendingPhotoUploadSuffix = ".pending-upload";
     private const string PendingPhotoDeleteSuffix = ".pending-delete";
-    private const string PhotoColumns = "p.id,p.width,p.height,p.phase,p.uploaded_at,p.inspection_id,p.issue_id,p.action_id,p.point_id,p.has_thumb,p.activity_id";
+    private const string PhotoColumns = "p.id,p.width,p.height,p.phase,p.uploaded_at,p.inspection_id,p.issue_id,p.action_id,p.point_id,p.has_thumb,p.activity_id,p.site_photo_id";
 
     public PhotoUploadDto UploadPhoto(byte[] jpeg, string phase)
     {
@@ -259,6 +259,29 @@ public sealed partial class Store
         }
     }
 
+    private void SetPhotoPairs(string issueId, string actionId, PhotoPair[]? pairs, SqliteTransaction tx)
+    {
+        if (pairs is null) return;
+        if (pairs.Length > 100) throw new ApiException(400, "每次办理最多对应 100 张照片。");
+        var sites = new HashSet<string>(StringComparer.Ordinal);
+        var results = new HashSet<string>(StringComparer.Ordinal);
+        using (var reset = Command("UPDATE photos SET site_photo_id=NULL WHERE action_id=$a;", tx, ("$a", actionId)))
+            reset.ExecuteNonQuery();
+        foreach (var pair in pairs)
+        {
+            if (pair is null || string.IsNullOrWhiteSpace(pair.PhotoId) || string.IsNullOrWhiteSpace(pair.SitePhotoId) ||
+                !sites.Add(pair.SitePhotoId) || !results.Add(pair.PhotoId))
+                throw new ApiException(400, "同一轮次中每张照片只能对应一次。");
+            using var link = Command("""
+                UPDATE photos SET site_photo_id=$site
+                WHERE id=$photo AND action_id=$action AND issue_id=$issue AND phase IN ('after','review')
+                    AND EXISTS (SELECT 1 FROM photos s WHERE s.id=$site AND s.phase='site'
+                        AND (s.issue_id=$issue OR s.inspection_id=(SELECT inspection_id FROM issues WHERE id=$issue)));
+                """, tx, ("$site", pair.SitePhotoId), ("$photo", pair.PhotoId), ("$action", actionId), ("$issue", issueId));
+            if (link.ExecuteNonQuery() != 1) throw new ApiException(400, "照片不属于本次办理或原现场照片已变更。");
+        }
+    }
+
     private PhotoDto[] ReadPhotos(string? inspectionId = null, string? issueId = null, string? actionId = null, bool includeIssuePhotos = false, string? pointId = null, string? activityId = null)
     {
         if (inspectionId is null && issueId is null && actionId is null && pointId is null && activityId is null) return [];
@@ -277,7 +300,7 @@ public sealed partial class Store
         {
             var id = reader.GetString(0);
             photos.Add(new PhotoDto(id, reader.GetInt32(1), reader.GetInt32(2), reader.GetString(3), "/photos/" + id,
-                reader.GetString(4), NullableString(reader, 5), NullableString(reader, 6), NullableString(reader, 7), NullableString(reader, 8), reader.GetInt32(9) != 0, NullableString(reader, 10)));
+                reader.GetString(4), NullableString(reader, 5), NullableString(reader, 6), NullableString(reader, 7), NullableString(reader, 8), reader.GetInt32(9) != 0, NullableString(reader, 10), NullableString(reader, 11)));
         }
         return photos.ToArray();
     }

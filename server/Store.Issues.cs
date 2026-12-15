@@ -134,7 +134,7 @@ public sealed partial class Store
         lock (_gate)
         {
             var issue = GetIssue(id);
-            RecordInspectionFeedback(issue.InspectionId, new(request.Date, [new(id, request.Notes, request.PhotoIds)]));
+            RecordInspectionFeedback(issue.InspectionId, new(request.Date, [new(id, request.Notes, request.PhotoIds, request.PhotoPairs)]));
             return GetIssueDetail(id);
         }
     }
@@ -144,7 +144,7 @@ public sealed partial class Store
         lock (_gate)
         {
             var issue = GetIssue(id);
-            ReviewInspection(issue.InspectionId, new(request.Date, [new(id, request.Conclusion, request.PhotoIds)]));
+            ReviewInspection(issue.InspectionId, new(request.Date, [new(id, request.Conclusion, request.PhotoIds, request.PhotoPairs)]));
             return GetIssueDetail(id);
         }
     }
@@ -220,6 +220,7 @@ public sealed partial class Store
                     summary.ExecuteNonQuery();
                 }
                 AttachPhotos(additions, kind == "feedback" ? "after" : "review", null, issueId, transaction, actionId);
+                SetPhotoPairs(issueId, actionId, request.PhotoPairs, transaction);
             });
             return GetIssueDetail(issueId);
         }
