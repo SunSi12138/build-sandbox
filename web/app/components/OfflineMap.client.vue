@@ -5,6 +5,8 @@ import { unByKey } from 'ol/Observable'
 import type { EventsKey } from 'ol/events'
 import Feature from 'ol/Feature'
 import Point from 'ol/geom/Point'
+import LineString from 'ol/geom/LineString'
+import { createBox } from 'ol/interaction/Draw'
 import Polygon from 'ol/geom/Polygon'
 import MultiPolygon from 'ol/geom/MultiPolygon'
 import Geometry from 'ol/geom/Geometry'
@@ -30,7 +32,11 @@ import type { GeoShape, MapFeature, MapLayer } from '~/types/community'
 
 const props = withDefaults(defineProps<{ features?: MapFeature[]; layers?: MapLayer[]; editable?: boolean; selectedId?: string; height?: string; immersive?: boolean; focusPadding?: number[]; loadDepth?: number; exportFeatures?: MapFeature[] }>(), { features: () => [], layers: () => [], editable: true, height: '65vh' })
 const shape = defineModel<GeoShape | null>({ default: null })
-const emit = defineEmits<{ choose: [feature: MapFeature]; coordinate: [coordinate: number[]]; edit: [feature: MapFeature]; begin: []; ready: []; sketching: [active: boolean]; reloadLayers: [layers: MapLayer[]] }>()
+type MapTool = 'box' | 'polygon' | 'line' | 'area'
+const emit = defineEmits<{
+  toolResult: [result: { kind: MapTool; coordinates: number[][] }]
+  toolCancel: []
+  choose: [feature: MapFeature]; coordinate: [coordinate: number[]]; edit: [feature: MapFeature]; begin: []; ready: []; sketching: [active: boolean]; reloadLayers: [layers: MapLayer[]] }>()
 const element = useTemplateRef<HTMLElement>('mapElement')
 const mode = ref<'view' | 'Point' | 'Polygon' | 'edit'>('view')
 const snapEnabled = ref(true), sketching = ref(false), vertices = ref(0)
@@ -61,6 +67,9 @@ watch(sketching, value => emit('sketching', value), { flush: 'sync' })
 let map: OLMap | undefined, draw: Draw | undefined, modify: Modify | undefined, snaps: Snap[] = []
 const source = new VectorSource<Feature<Geometry>>()
 const editing = new VectorSource<Feature<Geometry>>()
+const toolSource = new VectorSource<Feature<Geometry>>()
+let toolKind: MapTool | undefined
+let toolVertices = 0
 type NativeTileLayer = TileLayer<XYZ> | VectorTileLayer
 type BaseTileLayer = NativeTileLayer | MapLibreLayer
 type LayerEntry = { layer: BaseTileLayer; signature: string; item: MapLayer; styleAbort?: AbortController; candidate?: MapLibreLayer; styleState?: 'loading' | 'ready' | 'failed'; styleTimer?: ReturnType<typeof setTimeout> }
@@ -323,9 +332,59 @@ function publishShape() {
   const areas=values.flatMap(value=>value.type==='MultiPolygon'?value.areas??[]:value.type==='Polygon'?[value.coordinates]:[])
   if(areas.length)shape.value={type:'MultiPolygon',coordinates:areas[0]!,areas}
 }
+// Measurements and selection footprints never enter the saved shape model.
+function clearTool() {
+  if (!toolKind) return
+  toolKind = undefined
+  clearInteractions()
+  toolSource.clear()
+  emit('toolCancel')
+}
+function beginTool(kind: MapTool) {
+  if (!map || !props.editable || mode.value !== 'view' || shape.value || sketching.value) return false
+  clearInteractions()
+  toolSource.clear()
+  toolKind = kind
+  toolVertices = 0
+  const interaction = new Draw({
+    type: kind === 'box' ? 'Circle' : kind === 'line' ? 'LineString' : 'Polygon',
+    geometryFunction: kind === 'box' ? createBox() : undefined,
+    stopClick: true,
+  })
+  interaction.on('drawstart', event => {
+    toolVertices = 1
+    event.feature.getGeometry()?.on('change', change => {
+      const sketch = change.target
+      if (sketch instanceof LineString) toolVertices = sketch.getCoordinates().length - 1
+      if (sketch instanceof Polygon) toolVertices = sketch.getCoordinates()[0]!.length - 2
+    })
+  })
+  interaction.on('drawabort', () => { toolVertices = 0 })
+  interaction.on('drawend', event => {
+    const g = event.feature.getGeometry()
+    const path = g instanceof LineString ? g.getCoordinates() : g instanceof Polygon ? g.getCoordinates()[0] : undefined
+    if (!path || draw !== interaction) return
+    toolSource.addFeature(event.feature)
+    map?.removeInteraction(interaction)
+    draw = undefined
+    emit('toolResult', { kind, coordinates: path.map(xy => toLonLat(xy)) })
+  })
+  draw = interaction
+  map.addInteraction(interaction)
+  return true
+}
+function undoTool() {
+  if (toolKind && toolKind !== 'box') draw?.removeLastPoint()
+}
+function finishTool() {
+  if (!toolKind || !draw || toolKind === 'box' || toolVertices < (toolKind === 'line' ? 2 : 3)) return false
+  draw.finishDrawing()
+  return true
+}
 function start(type: 'Point' | 'Polygon') {
   if (!map) return
   if ((shape.value || sketching.value) && !window.confirm('重新标记会放弃当前未保存的位置，继续吗？')) return
+  clearTool()
   emit('begin');clearInteractions();editing.clear();shape.value=null;mode.value=type
   draw=new Draw({source:editing,type})
   draw.on('drawstart', event => { sketching.value = true; vertices.value = 0; event.feature.getGeometry()?.on('change', e => { const g = e.target as Polygon; if (type === 'Polygon') vertices.value = Math.max(0, g.getCoordinates()[0]!.length - 2) }) })
@@ -340,7 +399,7 @@ function startEdit() {
   modify.on('modifyend', publishShape)
   map.addInteraction(modify); addSnap()
 }
-function cancel() { clearInteractions(); editing.clear(); shape.value = null; mode.value = 'view' }
+function cancel() { clearTool(); clearInteractions(); editing.clear(); shape.value = null; mode.value = 'view' }
 function edit(value: GeoShape) { const copy = structuredClone(toRaw(value)); cancel(); shape.value = copy; editing.addFeature(new Feature(geometry(copy))); startEdit() }
 function locate(lon: number, lat: number) { map?.getView().animate({ center: fromLonLat([lon, lat]), zoom: Math.max(map.getView().getZoom() ?? 16, 17), duration: 250 }) }
 function focus(value: GeoShape) { if (!map) return; map.getView().fit(geometry(value).getExtent(), { padding: props.focusPadding ?? [60,60,60,60], maxZoom: 18, duration: 200 }) }
@@ -583,7 +642,7 @@ async function exportImage(options: {
 }
 function bounds() { if (!map) return; const ext = map.getView().calculateExtent(map.getSize()); const sw = toLonLat([ext[0]!,ext[1]!]), ne = toLonLat([ext[2]!,ext[3]!]); return { west: Math.max(-180,sw[0]!), south: Math.max(-85,sw[1]!), east: Math.min(180,ne[0]!), north: Math.min(85,ne[1]!), zoom: Math.round(map.getView().getZoom() ?? 16) } }
 
-defineExpose({ start, cancel, edit, locate, focus, bounds, getExportSize, exportImage })
+defineExpose({ beginTool, undoTool, finishTool, start, cancel, edit, locate, focus, bounds, getExportSize, exportImage })
 watch(() => props.features, refreshFeatures, { deep: true })
 watch(() => props.layers, () => refreshLayers(), { deep: true })
 watch(() => props.loadDepth, () => {
@@ -609,19 +668,22 @@ watch(element, target => {
         event.originalEvent.ctrlKey && !event.originalEvent.altKey &&
         !event.originalEvent.shiftKey && !event.originalEvent.metaKey,
     })]),
-    layers: [new VectorLayer({ source, style: featureStyle, zIndex: 100 }), new VectorLayer({ source: editing, zIndex: 101, style: editStyle })]
+    layers: [new VectorLayer({ source, style: featureStyle, zIndex: 100 }), new VectorLayer({ source: editing, zIndex: 101, style: editStyle }),
+      new VectorLayer({ source: toolSource, zIndex: 102, style: new Style({
+        stroke: new Stroke({ color: '#155eef', width: 3, lineDash: [8, 4] }), fill: new Fill({ color: '#155eef20' }),
+      }) })]
   })
   map.getView().on('change:rotation', () => { rotation.value = map?.getView().getRotation() ?? 0 })
   map.on('moveend', rememberMapView)
   map.on('singleclick', event => {
-    if (mode.value !== 'view') return
+    if (mode.value !== 'view' || (toolKind && draw)) return
     const f = map!.forEachFeatureAtPixel(event.pixel, f => f.get('record') ? f : undefined, { hitTolerance: 8 })
     const record = f?.get('record') as MapFeature | undefined
     if (record) emit('choose', record)
     emit('coordinate', toLonLat(event.coordinate))
   })
   map.on('dblclick',event=>{
-    if(mode.value!=='view')return
+    if(mode.value!=='view'||(toolKind&&draw))return
     const feature=map!.forEachFeatureAtPixel(event.pixel,f=>{const record=f.get('record') as MapFeature|undefined;return record&&record.shape.type!=='Point'?f:undefined},{hitTolerance:8})
     const record=feature?.get('record') as MapFeature|undefined
     if(record){event.preventDefault();emit('edit',record)}
