@@ -5,6 +5,44 @@ namespace StreetEcoTool;
 
 public sealed partial class Store
 {
+    // The plan list and the exports must use the same inspection type, period and void rules.
+    private const string PlanProgressSource = $"""
+        FROM (
+            SELECT r.id,p.id AS point_id,r.name,json_extract(r.body,'$.inspector') AS inspector,COALESCE(t.name,'') AS type_name,
+                json_extract(r.body,'$.from') AS start_date,json_extract(r.body,'$.to') AS end_date,
+                p.name AS place_name,c.name AS grid_name,COALESCE(MAX(n.inspection_date),'') AS last_date,
+                CASE WHEN r.archived=1 THEN 'archived' WHEN MAX(n.inspection_date) IS NOT NULL THEN 'completed'
+                    WHEN json_extract(r.body,'$.to')<$today THEN 'overdue' ELSE 'pending' END AS state,
+                r.updated_at,r.rowid AS plan_order,MIN(item.key) AS point_order
+            FROM community_records r JOIN json_each(r.body,'$.pointIds') item
+            JOIN points p ON p.id=item.value JOIN communities c ON c.id=p.community_id
+            LEFT JOIN community_records t ON t.id=json_extract(r.body,'$.typeId') AND t.kind='inspection-type'
+            LEFT JOIN active_inspections n ON n.point_id=p.id AND n.result<>'incomplete'
+                AND n.inspection_date BETWEEN json_extract(r.body,'$.from') AND json_extract(r.body,'$.to')
+                AND (COALESCE(json_extract(r.body,'$.typeId'),'')='' OR n.inspection_type_id=json_extract(r.body,'$.typeId'))
+            WHERE r.kind='plan' AND {PointGridFilter} AND ($plan='' OR r.id=$plan)
+                AND json_extract(r.body,'$.to')>=$from AND json_extract(r.body,'$.from')<=$to
+                AND ($type='' OR json_extract(r.body,'$.typeId')=$type)
+                AND ($q='' OR r.name LIKE $like OR json_extract(r.body,'$.inspector') LIKE $like)
+            GROUP BY r.id,p.id
+        ) v
+        """;
+
+    public PlanCompletion[] GetPlanCompletions()
+    {
+        lock (_gate)
+        {
+            using var command = Command("SELECT v.id,v.point_id,v.last_date " + PlanProgressSource +
+                " WHERE v.last_date<>'' ORDER BY v.id,v.point_order", null,
+                ("$today", Today), ("$community", ""), ("$plan", ""), ("$from", "0001-01-01"),
+                ("$to", "9999-12-31"), ("$type", ""), ("$q", ""), ("$like", ""));
+            using var rows = command.ExecuteReader();
+            var result = new List<PlanCompletion>();
+            while (rows.Read()) result.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2)));
+            return [.. result];
+        }
+    }
+
     // Preview and download share the same SQL. Only the preview endpoint adds a page limit.
     private ReportDto LedgerReport(ReportQuery query, string from, string to, string scope)
     {
@@ -97,27 +135,7 @@ public sealed partial class Store
                 title = "检查安排进度"; headers = ["安排编号", "安排名称", "检查人员", "检查类型", "开始日期", "完成期限", "场所", "网格", "进度", "检查日期"];
                 parameters.Add(("$plan", query.PlanId));
                 select = "v.id,v.name,v.inspector,v.type_name,v.start_date,v.end_date,v.place_name,v.grid_name,v.state,v.last_date";
-                source = $"""
-                    FROM (
-                        SELECT r.id,r.name,json_extract(r.body,'$.inspector') AS inspector,COALESCE(t.name,'') AS type_name,
-                            json_extract(r.body,'$.from') AS start_date,json_extract(r.body,'$.to') AS end_date,
-                            p.name AS place_name,c.name AS grid_name,COALESCE(MAX(n.inspection_date),'') AS last_date,
-                            CASE WHEN r.archived=1 THEN 'archived' WHEN MAX(n.inspection_date) IS NOT NULL THEN 'completed'
-                                WHEN json_extract(r.body,'$.to')<$today THEN 'overdue' ELSE 'pending' END AS state,
-                            r.updated_at,r.rowid AS plan_order,MIN(item.key) AS point_order
-                        FROM community_records r JOIN json_each(r.body,'$.pointIds') item
-                        JOIN points p ON p.id=item.value JOIN communities c ON c.id=p.community_id
-                        LEFT JOIN community_records t ON t.id=json_extract(r.body,'$.typeId') AND t.kind='inspection-type'
-                        LEFT JOIN active_inspections n ON n.point_id=p.id AND n.result<>'incomplete'
-                            AND n.inspection_date BETWEEN json_extract(r.body,'$.from') AND json_extract(r.body,'$.to')
-                            AND (COALESCE(json_extract(r.body,'$.typeId'),'')='' OR n.inspection_type_id=json_extract(r.body,'$.typeId'))
-                        WHERE r.kind='plan' AND {PointGridFilter} AND ($plan='' OR r.id=$plan)
-                            AND json_extract(r.body,'$.to')>=$from AND json_extract(r.body,'$.from')<=$to
-                            AND ($type='' OR json_extract(r.body,'$.typeId')=$type)
-                            AND ($q='' OR r.name LIKE $like OR json_extract(r.body,'$.inspector') LIKE $like)
-                        GROUP BY r.id,p.id
-                    ) v WHERE ($status='' OR v.state=$status)
-                    """;
+                source = PlanProgressSource + " WHERE ($status='' OR v.state=$status)";
                 id = "v.id";
                 ordering = "v.updated_at DESC,v.plan_order DESC,v.point_order";
                 project = r => [r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6),

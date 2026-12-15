@@ -5,11 +5,13 @@ using System.Text.Json.Serialization;
 using System.Xml.Linq;
 
 namespace StreetEcoTool;
+public sealed record PlanCompletion(string PlanId, string PointId, string LastDate);
 public sealed record ReportSection(string Title, string[] Headers, string[][] Rows);
 public sealed record ReportDto(string Title, string Scope, string[] Headers, string[][] Rows, ReportSection[]? Sections = null, int? Total = null, int Page = 1, int PageSize = 0);
 public sealed record ReportQuery(string Kind, string From = "", string To = "", string CommunityId = "", string Status = "", string Search = "", string TypeId = "", string PlanId = "", string[]? Ids = null, string Temporary = "", int Page = 1, int PageSize = 0);
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(ReportDto))]
+[JsonSerializable(typeof(PlanCompletion[]))]
 public partial class ReportJsonContext : JsonSerializerContext;
 
 public sealed partial class Store
@@ -87,6 +89,8 @@ public sealed partial class Store
             c.Response.Headers.ContentDisposition = $"attachment; filename*=UTF-8''{Uri.EscapeDataString(report.Title + "-" + Today + "." + format)}";
             c.Response.ContentLength = stream.Length; stream.Position = 0; await stream.CopyToAsync(c.Response.Body, c.RequestAborted);
         };
+        RequestDelegate completions = c => Api.Write(c, GetPlanCompletions(), ReportJsonContext.Default.PlanCompletionArray);
+        app.MapGet("/api/plans/progress", completions);
         app.MapGet("/api/reports/{kind}", preview); app.MapGet("/api/reports/{kind}/{format}", download);
     }
 }

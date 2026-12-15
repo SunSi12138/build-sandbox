@@ -186,8 +186,10 @@ public sealed class GridStatisticsTests
         store.CreateInspection(new(place.Id, Store.Today, "张三", "normal", InspectionTypeId: other));
         store.CreateInspection(new(place.Id, Store.Today, "张三", "incomplete", InspectionTypeId: type, IncompleteReason: "未开门"));
         Assert.Equal("待检查", Assert.Single(store.GetReport(query).Rows)[8]);
+        Assert.Empty(store.GetPlanCompletions());
         store.CreateInspection(new(place.Id, Store.Today, "张三", "normal", InspectionTypeId: type));
         Assert.Empty(store.GetReport(query with { Status = "pending" }).Rows);
         Assert.Equal(Store.Today, Assert.Single(store.GetReport(query with { Status = "completed" }).Rows)[9]);
+        Assert.Equal(new PlanCompletion(plan.Id, place.Id, Store.Today), Assert.Single(store.GetPlanCompletions()));
     }
 }
