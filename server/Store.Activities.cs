@@ -123,12 +123,22 @@ public sealed partial class Store
             var date = DateText(request.Date, "开展日期"); var end = OptionalDate(request.EndDate, "结束日期"); CheckDateRange(date, end);
             if (string.CompareOrdinal(date, Today) > 0) throw new ApiException(400, "开展日期不能晚于今天。");
             if (request.ParticipantCount is < 0 or > 100000000 || remediation?.VehicleCount is < 0 or > 100000000 || remediation?.GarbageTons is < 0 or > 1000000000000m || remediation?.AreaSqm is < 0 or > 1000000000000m) throw new ApiException(400, "填报数量超出允许范围。");
-            var photos = remediation is null ? request.PhotoIds ?? [] : [.. remediation.BeforePhotoIds ?? [], .. remediation.ProcessPhotoIds ?? [], .. remediation.AfterPhotoIds ?? []];
+            var previous = existing is null ? [] : ReadPhotos(activityId: existing.Id);
+            string[] Keep(string phase) => previous.Where(photo => photo.Phase == phase).Select(photo => photo.Id).ToArray();
+            if (remediation is not null)
+                remediation = remediation with
+                {
+                    BeforePhotoIds = remediation.BeforePhotoIds ?? Keep("before"),
+                    ProcessPhotoIds = remediation.ProcessPhotoIds ?? Keep("process"),
+                    AfterPhotoIds = remediation.AfterPhotoIds ?? Keep("after")
+                };
+            var photos = remediation is null ? request.PhotoIds ?? Keep("activity") :
+                [.. remediation.BeforePhotoIds!, .. remediation.ProcessPhotoIds!, .. remediation.AfterPhotoIds!];
             if (remediation is null && photos.Length > 20) throw new ApiException(400, "活动照片最多 20 张。");
             if (photos.Distinct(StringComparer.Ordinal).Count() != photos.Length) throw new ApiException(400, "照片不能重复关联。");
             var organizer = Text(request.Organizer ?? GetSettings().IssuingUnit, "组织单位", 200);
             var actualId = id ?? NewId();
-            var removed = existing is null ? [] : ReadPhotos(activityId: actualId).Where(photo => !photos.Contains(photo.Id, StringComparer.Ordinal)).Select(photo => photo.Id).ToArray();
+            var removed = previous.Where(photo => !photos.Contains(photo.Id, StringComparer.Ordinal)).Select(photo => photo.Id).ToArray();
             ExecuteWithPhotoDeletion(removed, tx =>
             {
                 PointDto? point = null;
