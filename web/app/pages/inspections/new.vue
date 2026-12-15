@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { inspectionDraftConflicts, inspectionPlanId } from '~/utils/inspectionDraft'
 import type { CommunityRecord, GeoShape, InspectionScopeValue } from '~/types/community'
 import type { InspectionCreateRequest, InspectionDetailDto, InspectionResult, PageDto, PhotoUploadDto, PointDetailDto, PointDto } from '~/types/api'
 import { errorMessage, queryText, todayLocal, parseCoordinates } from '~/utils/format'
@@ -13,6 +14,7 @@ interface IssueDraft {
 }
 interface NewPointDraft { name: string; communityId: string; typeId: string; address: string; contact: string; phone: string; coordinates: string; extraValues: Record<string,string|number>; photoIds: string[] }
 interface InspectionDraft {
+  planId: string
   sharedId: string
   sharedRevision: number
   tempShape: GeoShape | null
@@ -49,7 +51,7 @@ let leaveDecision: ((leave: boolean) => void) | undefined
 
 function emptyNewPoint(): NewPointDraft { return { name: '', communityId: '', typeId: '', address: '', contact: '', phone: '', coordinates: '', extraValues: {}, photoIds: [] } }
 function emptyDraft(pointId = ''): InspectionDraft {
-  return { sharedId: '', sharedRevision: 0, tempShape: null, scope: { inspectionTypeId: '', useId: '', checklist: [], incompleteReason: '', extraValues:{}, extraPhotoIds:[] }, submissionKey: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, pointMode: 'regular', newPoint: emptyNewPoint(), pointId, date: today.value, inspector: bootstrap.value?.settings.defaultInspector ?? '', result: 'normal', notes: '', noticeNumber: '', photos: [], issues: [] }
+  return { planId: '', sharedId: '', sharedRevision: 0, tempShape: null, scope: { inspectionTypeId: '', useId: '', checklist: [], incompleteReason: '', extraValues:{}, extraPhotoIds:[] }, submissionKey: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, pointMode: 'regular', newPoint: emptyNewPoint(), pointId, date: today.value, inspector: bootstrap.value?.settings.defaultInspector ?? '', result: 'normal', notes: '', noticeNumber: '', photos: [], issues: [] }
 }
 const draft = reactive<InspectionDraft>(emptyDraft())
 const initializing = ref(true)
@@ -82,7 +84,15 @@ const destructiveOpen = ref(false)
 const destructiveAction = ref<'clear' | 'normal' | 'issue'>('clear')
 const issueToRemove = ref<number | null>(null)
 const conflictOpen = ref(false)
-const requestedPoint = ref('')
+const conflicts = ref<string[]>([])
+const entry = computed(() => ({
+  pointId: queryText(route.query.pointId),
+  useId: queryText(route.query.useId),
+  typeId: queryText(route.query.typeId),
+  inspector: queryText(route.query.inspector),
+  planId: queryText(route.query.planId) || (queryText(route.query.pointId) ? inspectionPlanId(queryText(route.query.returnTo)) : ''),
+}))
+const scopeInvalid = ref(false)
 const leaveOpen = ref(false)
 
 const overallPhotosFailed = ref(false)
@@ -90,7 +100,7 @@ const issuePhotosFailed = reactive<Record<string, boolean>>({})
 const photosFailed = computed(() => temporaryPhotoFailed.value || scopePhotosFailed.value || overallPhotosFailed.value || draft.issues.some(issue => issuePhotosFailed[issue.key]))
 const uploadsBusy = computed(() => temporaryPhotoBusy.value || scopePhotosBusy.value || overallPhotosBusy.value || Object.values(issuePhotosBusy).some(Boolean))
 const photoCount = computed(() => draft.photos.length + draft.issues.reduce((count, issue) => count + issue.photos.length, 0))
-const formDisabled = computed(() => saving.value || initializing.value)
+const formDisabled = computed(() => saving.value || initializing.value || conflictOpen.value || sharedConflictOpen.value || !!loadError.value)
 // Empty arrays/objects are truthy. Only meaningful business values make a
 // draft worth recovering; merely switching to the temporary-place tab does not.
 const hasValues = (fields: Record<string, string | number>) =>
@@ -145,7 +155,7 @@ function loadLocalDraft() {
     const text = (key: string) => typeof value[key] === 'string' ? value[key] as string : ''
     const issues = Array.isArray(value.issues) ? value.issues : []
     Object.assign(draft, {
-      sharedId: text('sharedId'), sharedRevision: typeof value.sharedRevision === 'number' ? value.sharedRevision : 0,
+      planId: text('planId'), sharedId: text('sharedId'), sharedRevision: typeof value.sharedRevision === 'number' ? value.sharedRevision : 0,
       tempShape: value.tempShape && typeof value.tempShape === 'object' && 'coordinates' in value.tempShape ? value.tempShape : null,
       pointMode: value.pointMode === 'temporary' ? 'temporary' : 'regular',
       newPoint: { ...emptyNewPoint(), ...(value.newPoint && typeof value.newPoint === 'object' ? value.newPoint : {}) },
@@ -211,6 +221,10 @@ watch(pointSearch, () => {
 
 function selectPoint(point: PointDto) {
   const previousCommunity = selectedPoint.value?.communityName
+  if (draft.pointId !== point.id) {
+    draft.scope.useId = ''
+    draft.planId = ''
+  }
   selectedPoint.value = point
   draft.pointMode = 'regular'
   draft.pointId = point.id
@@ -234,47 +248,84 @@ async function fetchSelectedPoint(id: string) {
   }
 }
 
+function applyEntry() {
+  const { pointId, useId, typeId, inspector, planId } = entry.value
+  const fresh = emptyDraft(pointId)
+  fresh.scope.useId = useId
+  fresh.scope.inspectionTypeId = typeId
+  fresh.inspector = inspector || fresh.inspector
+  fresh.planId = planId
+  Object.assign(draft, fresh)
+}
+
+function applyShared(record: CommunityRecord<InspectionDraft>) {
+  Object.assign(draft, emptyDraft(), structuredClone(toRaw(record.data)), { sharedId: record.id, sharedRevision: record.revision })
+  nextIssueKey = Math.max(0, ...draft.issues.map(x => x.key)) + 1
+  restored.value = true
+}
+
+async function activateDraft() {
+  initializing.value = true
+  draftLoaded = true
+  try {
+    await Promise.all([fetchPointOptions(), draft.pointMode === 'regular' ? fetchSelectedPoint(draft.pointId) : Promise.resolve()])
+    persistDraft()
+  } finally { initializing.value = false }
+}
+
 async function initialize() {
   initializing.value = true
   loadError.value = ''
-  if (!draftLoaded) loadLocalDraft()
   try {
-    const data = await load()
-    const shared = queryText(route.query.draftId)
-    if (!draftLoaded && shared) {
-      const record = await $fetch<CommunityRecord<InspectionDraft>>(`/api/records/draft/${shared}`)
-      if (record.archived) throw new Error('这份草稿已提交或移除，请返回草稿箱。')
-      if (restored.value && (draft.submissionKey !== record.data.submissionKey || draft.sharedRevision !== record.revision)) { pendingShared.value = record; sharedConflictOpen.value = true; return }
-      Object.assign(draft, emptyDraft(), structuredClone(toRaw(record.data)), { sharedId: record.id, sharedRevision: record.revision })
-      nextIssueKey = Math.max(0, ...draft.issues.map(x => x.key)) + 1; restored.value = true
+    await load()
+    if (!draftLoaded) {
+      loadLocalDraft()
+      const shared = queryText(route.query.draftId)
+      if (shared) {
+        const record = await $fetch<CommunityRecord<InspectionDraft>>(`/api/records/draft/${encodeURIComponent(shared)}`)
+        if (record.archived) throw new Error('这份草稿已提交或移除，请返回草稿箱。')
+        // Even with the same revision, local edits may be newer than the server copy.
+        if (restored.value) { pendingShared.value = record; sharedConflictOpen.value = true; return }
+        applyShared(record)
+      } else if (restored.value) {
+        conflicts.value = inspectionDraftConflicts(draft, entry.value)
+        if (conflicts.value.length) { conflictOpen.value = true; return }
+      } else applyEntry()
     }
-    if (!restored.value && queryText(route.query.typeId)) draft.scope.inspectionTypeId = queryText(route.query.typeId)
-    if (queryText(route.query.useId)) draft.scope.useId = queryText(route.query.useId)
-    if (!draftLoaded && !restored.value) { draft.date = data.today; draft.inspector = queryText(route.query.inspector) || data.settings.defaultInspector }
-    const fromPoint = queryText(route.query.pointId)
-    if (!draftLoaded && fromPoint) {
-      if (restored.value && (draft.pointMode === 'temporary' || (draft.pointId && draft.pointId !== fromPoint))) { requestedPoint.value = fromPoint; conflictOpen.value = true }
-      else draft.pointId = fromPoint
-    }
-    draftLoaded = true
-    await Promise.all([fetchPointOptions(), draft.pointMode === 'regular' ? fetchSelectedPoint(draft.pointId) : Promise.resolve()])
-    persistDraft()
+    await activateDraft()
   } catch (error) { loadError.value = errorMessage(error) }
   finally { initializing.value = false }
 }
 
-async function acceptShared() {
-  if (!pendingShared.value) return
-  try { const old = localStorage.getItem(DRAFT_KEY); if (old) localStorage.setItem(DRAFT_KEY + '.previous', old) }
-  catch { saveError.value = '无法保留本机草稿，请先保存当前草稿再打开其他草稿'; return }
-  const record = pendingShared.value
-  draftLoaded = false
-  Object.assign(draft, emptyDraft(), structuredClone(toRaw(record.data)), { sharedId: record.id, sharedRevision: record.revision })
-  nextIssueKey = Math.max(0, ...draft.issues.map(x => x.key)) + 1
-  draftLoaded = true; sharedConflictOpen.value = false; pendingShared.value = null; persistDraft()
-  await Promise.all([fetchPointOptions(), draft.pointMode === 'regular' ? fetchSelectedPoint(draft.pointId) : Promise.resolve()])
+function backUpCurrentDraft() {
+  try {
+    const old = localStorage.getItem(DRAFT_KEY)
+    if (old) {
+      const key = DRAFT_KEY + '.previous'
+      if (localStorage.getItem(key) && !window.confirm('草稿箱已有一份上次备份。用当前本机草稿替换该备份吗？取消后可先去草稿箱保存。')) return false
+      localStorage.setItem(key, old)
+    }
+    return true
+  } catch { saveError.value = '无法保留本机草稿，请先保存当前草稿再打开其他草稿'; return false }
 }
-async function keepLocal() { sharedConflictOpen.value = false; pendingShared.value = null; draftLoaded = true; await router.replace({ query: {} }); await initialize() }
+
+async function acceptShared() {
+  if (!pendingShared.value || !backUpCurrentDraft()) return
+  applyShared(pendingShared.value)
+  sharedConflictOpen.value = false
+  pendingShared.value = null
+  await activateDraft()
+}
+
+async function keepLocal() {
+  initializing.value = true
+  sharedConflictOpen.value = false
+  conflictOpen.value = false
+  pendingShared.value = null
+  saveError.value = ''
+  await router.replace({ query: { returnTo: route.query.returnTo } })
+  await activateDraft()
+}
 async function saveShared() {
   if (saving.value || uploadsBusy.value || photosFailed.value) return
   saving.value = true; saveError.value = ''
@@ -335,14 +386,12 @@ function confirmDestructiveAction() {
 }
 
 async function startRequestedPoint() {
-  clearDraft(requestedPoint.value)
+  if (!backUpCurrentDraft()) return
+  restored.value = false
+  saveError.value = ''
+  applyEntry()
   conflictOpen.value = false
-  await fetchSelectedPoint(requestedPoint.value)
-}
-
-function keepRestoredDraft() {
-  conflictOpen.value = false
-  void router.replace({ query: { ...route.query, pointId: draft.pointId } })
+  await activateDraft()
 }
 
 function validate(state: InspectionDraft) {
@@ -360,6 +409,7 @@ function validate(state: InspectionDraft) {
   if (!dateIsValid(state.date)) errors.push({ name: 'date', message: '请选择有效的检查日期。' })
   else if (state.date > today.value) errors.push({ name: 'date', message: '检查日期不能晚于今天。' })
   if (!state.inspector.trim()) errors.push({ name: 'inspector', message: '请填写检查人。' })
+  if (scopeInvalid.value) errors.push({ name: 'scope.useId', message: '请确认检查对象后重试' })
   if (!state.scope.inspectionTypeId) errors.push({ name: 'scope.inspectionTypeId', message: '请选择检查类型' })
   if (state.result === 'normal' && state.scope.checklist.some(x => x.result === 'issues')) errors.push({ name: 'result', message: '检查项目中有问题，请选择发现问题并登记详情' })
   if (state.result !== 'incomplete' && state.scope.checklist.some(x => x.result === 'unchecked')) errors.push({ name: 'result', message: '还有项目未检查，请补充结果或选择未完成' })
@@ -391,7 +441,7 @@ async function saveInspection() {
   saving.value = true
   persistDraft()
   const body: InspectionCreateRequest = {
-    ...draft.scope, submissionKey: draft.submissionKey, draftId: draft.sharedId || undefined, draftRevision: draft.sharedRevision,
+    ...draft.scope, useId: draft.pointMode === 'regular' ? draft.scope.useId : '', submissionKey: draft.submissionKey, draftId: draft.sharedId || undefined, draftRevision: draft.sharedRevision,
     pointId: draft.pointMode === 'regular' ? draft.pointId : null,
     newPoint: draft.pointMode === 'temporary' ? { shape: draft.tempShape, name: draft.newPoint.name.trim(), communityId: draft.newPoint.communityId, typeId: draft.newPoint.typeId, address: draft.newPoint.address.trim(), contact: draft.newPoint.contact, phone: draft.newPoint.phone, longitude: parseCoordinates(draft.newPoint.coordinates).longitude, latitude: parseCoordinates(draft.newPoint.coordinates).latitude, frequency: 'irregular', disabled: false, temporary: true, extraValues: draft.newPoint.extraValues, photoIds: draft.newPoint.photoIds } : null, date: draft.date, inspector: draft.inspector.trim(), result: draft.result,
     notes: draft.notes, noticeNumber: draft.noticeNumber, photoIds: [...draft.photos.map(photo => photo.id), ...draft.scope.extraPhotoIds],
@@ -454,7 +504,7 @@ const moreActions = computed(() => [{label:'打开草稿箱',to:'/drafts'}, {lab
   <div class="page-stack">
     <UModal v-model:open="sharedConflictOpen" title="本机有另一份暂存内容" :dismissible="false" :close="false"><template #body><p>打开所选草稿时，本机暂存内容会留存，可从草稿箱恢复。</p><UAlert v-if="saveError" :description="saveError" color="error" /></template><template #footer><UButton label="继续本机内容" variant="outline" @click="keepLocal" /><UButton label="打开所选草稿" @click="acceptShared" /></template></UModal>
     <PageHeader title="登记检查" :back="back"><template #actions><UButton label="存入草稿箱" variant="outline" :disabled="formDisabled || uploadsBusy || photosFailed" @click="saveShared" /><UDropdownMenu :items="moreActions"><UButton label="更多" color="neutral" variant="ghost" :disabled="saving || uploadsBusy" /></UDropdownMenu></template></PageHeader>
-    <PageState :loading="initializing" :error="loadError" @retry="initialize">
+    <PageState :loading="initializing || conflictOpen || sharedConflictOpen" :error="loadError" @retry="initialize">
       <UAlert v-if="storageError" :description="storageError" color="warning" variant="subtle" />
       <UForm id="inspection-form" :state="draft" :validate="validate" class="space-y-3" @submit="saveInspection" @error="validationFailed">
         <div class="form-sections">
@@ -471,7 +521,7 @@ const moreActions = computed(() => [{label:'打开草稿箱',to:'/drafts'}, {lab
               <ExtraFieldValues v-model="draft.newPoint.extraValues" v-model:photo-ids="draft.newPoint.photoIds" :fields="temporaryFields" phase="point" :disabled="formDisabled" @busy="temporaryPhotoBusy=$event" @failed="temporaryPhotoFailed=$event" /><UFormField name="newPoint.address" label="详细地址" required class="field-full"><UInput v-model="draft.newPoint.address" :maxlength="1000" class="w-full"  :disabled="formDisabled" /></UFormField><UFormField name="newPoint.contact" label="联系人"><NameTagsInput v-model="draft.newPoint.contact" :maxlength="100" class="w-full"  :disabled="formDisabled" /></UFormField><UFormField name="newPoint.phone" label="电话"><UInput v-model="draft.newPoint.phone" type="tel" :maxlength="100" class="w-full"  :disabled="formDisabled" /></UFormField><UFormField name="newPoint.coordinates" label="位置" required class="field-full"><LocationPicker v-model="draft.tempShape" :disabled="formDisabled" @picked="shape => { draft.newPoint.coordinates = shape.coordinates[0]!.join(',') }" /><details class="mt-2"><summary class="cursor-pointer text-sm text-muted">填写或导入经纬度</summary><UInput v-model="draft.newPoint.coordinates" aria-label="经纬度" placeholder="经度,纬度" class="w-full mt-2" :disabled="formDisabled" @update:model-value="draft.tempShape = null" /><CoordinateConverter v-model="draft.newPoint.coordinates" :disabled="formDisabled" @converted="shape=>{draft.tempShape=shape}" /></details></UFormField>
             </div>
           </section>
-          <InspectionScope v-model="draft.scope" :point-id="draft.pointMode === 'regular' ? draft.pointId : ''" :disabled="formDisabled" @busy="scopePhotosBusy=$event" @failed="scopePhotosFailed=$event" />
+          <InspectionScope v-model="draft.scope" @invalid-use="scopeInvalid=$event" :point-id="draft.pointMode === 'regular' ? draft.pointId : ''" :disabled="formDisabled" @busy="scopePhotosBusy=$event" @failed="scopePhotosFailed=$event" />
           <section class="form-section"><h2>检查信息</h2><div class="field-grid"><UFormField name="date" label="检查日期" required><UInput v-model="draft.date" type="date" :max="today" class="w-full" :disabled="formDisabled" data-testid="inspection-date" /></UFormField><UFormField name="inspector" label="检查人" required><NameTagsInput v-model="draft.inspector" :maxlength="100" class="w-full" :disabled="formDisabled" data-testid="inspection-inspector" /></UFormField></div></section>
           <section class="form-section"><h2>检查结果</h2><UFormField name="result"><div class="chip-row"><UButton type="button" color="neutral" variant="ghost" class="filter-chip" :aria-pressed="draft.result === 'normal'" :disabled="formDisabled || uploadsBusy" data-testid="inspection-result-normal" @click="chooseResult('normal')">未发现问题</UButton><UButton type="button" color="neutral" variant="ghost" class="filter-chip" :aria-pressed="draft.result === 'issues'" :disabled="formDisabled || uploadsBusy" data-testid="inspection-result-issues" @click="chooseResult('issues')">发现问题</UButton><UButton type="button" color="neutral" variant="ghost" class="filter-chip" :aria-pressed="draft.result === 'incomplete'" :disabled="formDisabled || uploadsBusy" @click="chooseResult('incomplete')">未完成检查</UButton></div></UFormField>
             <UFormField v-if="draft.result === 'incomplete'" label="未完成原因" required class="mt-3"><UInput v-model="draft.scope.incompleteReason" placeholder="例如：关门、无法进入" class="w-full" /></UFormField>
@@ -481,11 +531,11 @@ const moreActions = computed(() => [{label:'打开草稿箱',to:'/drafts'}, {lab
           <section class="form-section"><UFormField name="notes" label="备注"><UTextarea v-model="draft.notes" :rows="3" :maxlength="8000" autoresize class="w-full" :disabled="formDisabled" /></UFormField></section>
         </div>
         <UAlert v-if="saveError" :description="saveError" color="error" variant="subtle" />
-        <div class="form-actions"><p class="draft-state" aria-live="polite">{{ photosFailed ? '有照片未完成，请重试或移除' : uploadsBusy ? '照片处理中' : draftSavedTime ? `已在本机暂存 ${draftSavedTime}` : '尚未暂存' }}</p><UButton type="submit" data-testid="inspection-save" label="保存检查记录" :loading="saving" :disabled="uploadsBusy || photosFailed || (draft.pointMode === 'regular' && (!selectedPoint || selectedPoint.disabled))" /></div>
+        <div class="form-actions"><p class="draft-state" aria-live="polite">{{ photosFailed ? '有照片未完成，请重试或移除' : uploadsBusy ? '照片处理中' : draftSavedTime ? `已在本机暂存 ${draftSavedTime}` : '尚未暂存' }}</p><UButton type="submit" data-testid="inspection-save" label="保存检查记录" :loading="saving" :disabled="uploadsBusy || photosFailed || scopeInvalid || (draft.pointMode === 'regular' && (!selectedPoint || selectedPoint.disabled))" /></div>
       </UForm>
     </PageState>
     <UModal v-model:open="destructiveOpen" :title="destructiveTitle" :description="destructiveDescription"><template #footer><UButton type="button" label="取消" color="neutral" variant="outline" @click="destructiveOpen = false" /><UButton type="button" :label="destructiveAction === 'clear' ? '清空' : destructiveAction === 'normal' ? '改为正常' : '移除'" color="error" @click="confirmDestructiveAction" /></template></UModal>
-    <UModal v-model:open="conflictOpen" title="清空已有草稿？" description="清空后无法恢复" :dismissible="false" :close="false"><template #footer><UButton type="button" label="继续草稿" color="neutral" variant="outline" @click="keepRestoredDraft" /><UButton type="button" label="清空并新建" color="error" @click="startRequestedPoint" /></template></UModal>
+    <UModal v-model:open="conflictOpen" title="本机有不同的检查草稿" :dismissible="false" :close="false"><template #body><p>本机草稿的{{ conflicts.join('、') }}与本次登记不同。新建后，可在草稿箱恢复上次本机草稿。</p><UAlert v-if="saveError" :description="saveError" color="error" /></template><template #footer><UButton type="button" label="继续草稿" color="neutral" variant="outline" @click="keepLocal" /><UButton type="button" label="备份并新建" @click="startRequestedPoint" /></template></UModal>
     <UModal v-model:open="leaveOpen" title="照片尚未上传完成" description="离开后，未上传的照片需重新选择" :dismissible="false" :close="false"><template #footer><UButton type="button" label="离开" color="neutral" variant="outline" @click="leavePage(true)" /><UButton type="button" label="继续等待" @click="leavePage(false)" /></template></UModal>
   </div>
 </template>
