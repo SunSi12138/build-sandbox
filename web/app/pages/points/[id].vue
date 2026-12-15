@@ -74,23 +74,6 @@ async function remove() {
     deleting.value = false
   }
 }
-const menu = computed(() => [
-  { label: '登记事项', to: `/matters/new?pointId=${id.value}` },
-  {
-    label: detail.value?.point.disabled ? '启用点位' : '停用点位',
-    onSelect: () => {
-      void toggleDisabled()
-    },
-  },
-  {
-    label: '删除点位',
-    color: 'error' as const,
-    onSelect: () => {
-      deleteError.value = ''
-      deleteOpen.value = true
-    },
-  },
-])
 watch(id, () => { detail.value = null; void load() }, { immediate: true })
 </script>
 <template>
@@ -100,12 +83,8 @@ watch(id, () => { detail.value = null; void load() }, { immediate: true })
         ><StatusBadge v-if="detail.point.temporary" tone="outline">临时</StatusBadge
         ><StatusBadge v-if="detail.point.disabled" tone="neutral">已停用</StatusBadge></template
       ><template v-if="detail" #actions
-        ><UDropdownMenu :items="menu"
-          ><UButton
-            icon="i-lucide-ellipsis"
-            color="neutral"
-            variant="ghost"
-            aria-label="更多" /></UDropdownMenu></template
+        ><DetailAction :label="detail.point.disabled ? '启用点位' : '停用点位'" :icon="detail.point.disabled ? 'i-lucide-toggle-left' : 'i-lucide-toggle-right'" :loading="changing" @click="toggleDisabled" />
+        <DetailAction label="删除点位" icon="i-lucide-trash-2" danger @click="deleteError = ''; deleteOpen = true" /></template
     ></PageHeader>
     <PageState :loading="loading" :error="error" @retry="load"
       ><template v-if="detail">

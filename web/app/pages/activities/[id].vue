@@ -11,8 +11,6 @@ const reassignOpen = ref(false)
 const pendingLinkedIssues = computed(() => detail.value?.activity.template === 'remediation' ? detail.value.activity.relatedIssues.filter(issue => issue.status === 'pending') : [])
 const remediationWithoutIssue = computed(() => detail.value?.activity.template === 'remediation' && detail.value.activity.pointId && !detail.value.activity.relatedIssues.length)
 const back = computed(() => { const value = queryText(route.query.returnTo); return value === '/activities' || value.startsWith('/activities?') || /^\/(?:points|matters)\/[0-9a-f]{32}(?:\?.*)?$/.test(value) ? value : '/activities' })
-const menu = computed(() => [[
-  { label: '删除活动', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => { actionError.value = ''; deleteOpen.value = true } }]])
 useHead({ title: () => `${detail.value?.activity.name ?? '活动详情'} · 街道生态环保` })
 const detailRequest = useLatestRequest()
 async function load() {
@@ -53,7 +51,7 @@ watch(id, () => { detail.value = null; void load() }, { immediate: true })
     <PageHeader :title="detail?.activity.name ?? '活动详情'" :back="back">
       <template v-if="detail" #actions>
         <UButton color="neutral" variant="outline" :loading="downloading" icon="i-lucide-download" aria-label="导出活动记录单" title="导出活动记录单" data-testid="export-activity-record" @click="exportRecord" />
-        <UDropdownMenu :items="menu"><UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" aria-label="更多" /></UDropdownMenu>
+        <DetailAction label="删除活动" icon="i-lucide-trash-2" danger @click="actionError = ''; deleteOpen = true" />
       </template>
     </PageHeader>
     <UAlert v-if="actionError && !deleteOpen" :description="actionError" color="error" variant="subtle" />

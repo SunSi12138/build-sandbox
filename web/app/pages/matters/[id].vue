@@ -35,9 +35,8 @@ async function saveAction() {
   finally { if (recordId === id.value) saving.value = false }
 }
 async function remove() { if (saving.value) return; saving.value = true; actionError.value = ''; try { await $fetch(`/api/matters/${id.value}`, { method: 'DELETE', query: { confirm: true }, retry: 0 }); await navigateTo('/matters') } catch (cause) { actionError.value = errorMessage(cause) } finally { saving.value = false } }
-const menu = computed(() => [[{ label: '删除事项', color: 'error' as const, onSelect: () => { actionError.value = ''; deleteOpen.value = true } }]])
 </script>
-<template><div class="page-stack"><PageHeader :title="detail?.matter.title || '事项详情'" :back="back"><template v-if="detail && !loading" #actions><UDropdownMenu :items="menu"><UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" aria-label="事项操作" /></UDropdownMenu></template></PageHeader>
+<template><div class="page-stack"><PageHeader :title="detail?.matter.title || '事项详情'" :back="back"><template v-if="detail && !loading" #actions><DetailAction label="删除事项" icon="i-lucide-trash-2" danger @click="actionError = ''; deleteOpen = true" /></template></PageHeader>
 <PageState :loading="loading" :error="error" @retry="load"><template v-if="detail">
 <RecordRelations kind="matter" :id="id" :tags="detail.matter.tags" :detail="detail" @changed="load" />
 <section class="panel">

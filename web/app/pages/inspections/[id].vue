@@ -148,16 +148,6 @@ async function exportRecord(kind: string) {
     toast.add({ title: errorMessage(value), color: 'error', duration: 0 })
   }
 }
-const moreItems = computed(() => [
-  {
-    label: '删除排查',
-    color: 'error' as const,
-    onSelect: () => {
-      deleteError.value = ''
-      deleteOpen.value = true
-    },
-  },
-])
 useHead({
   title: computed(() => `${detail.value?.inspection.pointName || '排查详情'} · 街道生态环保`),
 })
@@ -425,12 +415,7 @@ watch(() => route.query.issue, revealIssue)
             color="neutral"
             variant="outline"
             class="mobile-only" /></UDropdownMenu
-        ><UDropdownMenu :items="moreItems"
-          ><UButton
-            icon="i-lucide-ellipsis"
-            color="neutral"
-            variant="ghost"
-            aria-label="更多" /></UDropdownMenu></template
+        ><DetailAction label="删除排查" icon="i-lucide-trash-2" danger @click="deleteError = ''; deleteOpen = true" /></template
     ></PageHeader>
     <PageState :loading="loading" :error="error" @retry="load"
       ><template v-if="detail">
