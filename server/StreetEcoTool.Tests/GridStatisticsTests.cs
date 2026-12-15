@@ -101,4 +101,28 @@ public sealed class GridStatisticsTests
         Assert.Equal(1, total.Returned);
         Assert.Equal(1, total.Repeated);
     }
+
+    [Fact]
+    public void WorkReportLimitsOpenAndRecurringFindingsToTheRequestedPeriodAndGrid()
+    {
+        using var env = new V2Environment();
+        using var store = env.Open();
+        var place = env.CreatePoint(store);
+        var other = store.SaveCommunity(null, new("其他网格", ""));
+        var outside = store.SavePoint(null, new("外部场所", other.Id, place.TypeId, "地址"));
+        foreach (var id in new[] { place.Id, place.Id, outside.Id, outside.Id })
+            store.CreateInspection(new(id, Store.Today, "张三", "issues", Issues: [new("堆积", "清理", Store.Today)]));
+        var query = new ReportQuery("work", Store.Today, Store.Today, place.CommunityId);
+        var report = store.GetReport(query);
+        var sections = Assert.IsType<ReportSection[]>(report.Sections);
+        Assert.Equal(2, sections.Single(x => x.Title.StartsWith("未完成整改", StringComparison.Ordinal)).Rows.Length);
+        var repeat = Assert.Single(sections.Single(x => x.Title.StartsWith("重复发现", StringComparison.Ordinal)).Rows);
+        Assert.Equal(place.Name, repeat[0]);
+        Assert.Equal("2", repeat[3]);
+        Assert.All(report.Rows, row => Assert.Equal(report.Headers.Length, row.Length));
+        Assert.DoesNotContain(report.Rows, row => row.Contains(outside.Name));
+        var empty = store.GetReport(query with { From = "2010-01-01", To = "2010-01-01" });
+        Assert.Empty(empty.Sections!.Last().Rows);
+        Assert.Throws<ApiException>(() => store.GetReport(query with { Ids = [place.Id] }));
+    }
 }

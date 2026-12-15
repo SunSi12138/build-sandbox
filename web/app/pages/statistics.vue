@@ -8,6 +8,9 @@ interface Row {
   inspections:number; incomplete:number; issues:number; pending:number; awaiting:number
   closed:number; overdue:number; returned:number; repeated:number
 }
+interface Section { title:string; headers:string[]; rows:string[][] }
+interface WorkReport { title:string; scope:string; sections:Section[] }
+const work = ref<WorkReport|null>(null)
 interface Summary { from:string; to:string; total:Row; grids:Row[]; types:Row[] }
 const { bootstrap, load } = useAppData()
 const route = useRoute(), router = useRouter()
@@ -24,6 +27,7 @@ const gridRows = computed(() => data.value ? [data.value.total,...data.value.gri
 let sequence = 0
 
 async function query() {
+  work.value = null
   const request = ++sequence, key = signature.value, params = {...filters.value}
   error.value = ''
   if (!params.from || !params.to || params.from > params.to) {
@@ -44,12 +48,26 @@ async function query() {
   } finally { if (request === sequence) busy.value=false }
 }
 
-async function download(format:string) {
+async function previewWork() {
+  if (busy.value || changed.value || !data.value) return
+  const request = ++sequence
+  busy.value = true
+  error.value = ''
+  try {
+    const result = await $fetch<WorkReport>('/api/reports/work', {query:filters.value})
+    if (request === sequence) work.value = result
+  } catch(e) {
+    if (request === sequence) error.value=errorMessage(e)
+  } finally { if (request === sequence) busy.value=false }
+}
+
+async function download(format:string, kind='statistics') {
   if (busy.value || changed.value || !data.value) return
   busy.value = true
   error.value = ''
   try {
-    await downloadWord(`/api/reports/statistics/${format}?${new URLSearchParams(filters.value)}`,`工作统计.${format}`)
+    const title = kind === 'work' ? '综合工作报告' : '工作统计'
+    await downloadWord(`/api/reports/${kind}/${format}?${new URLSearchParams(filters.value)}`,`${title}.${format}`)
   } catch(e) { error.value=errorMessage(e) } finally { busy.value=false }
 }
 
@@ -68,6 +86,7 @@ onBeforeUnmount(() => { sequence++ })
       </div>
       <div class="flex gap-2 flex-wrap">
         <UButton label="查询" :loading="busy" @click="query" />
+        <UButton label="综合工作报告" :disabled="changed||busy" @click="previewWork" />
         <UButton label="导出 Excel" variant="outline" :disabled="changed||busy" @click="download('xlsx')" />
         <UButton label="导出 Word" variant="outline" :disabled="changed||busy" @click="download('docx')" />
       </div>
@@ -75,6 +94,31 @@ onBeforeUnmount(() => { sequence++ })
     <UAlert v-if="error" :description="error" color="error" />
     <template v-if="data">
       <UAlert v-if="changed" description="条件已改变，下方仍显示上次查询结果。请重新查询。" color="warning" />
+      <section v-if="work" class="panel">
+        <div class="panel-head flex-wrap gap-2">
+          <strong>{{work.title}}</strong>
+          <div class="flex flex-wrap gap-2">
+            <UButton label="下载报告 Word" :disabled="changed||busy" @click="download('docx','work')" />
+            <UButton label="下载报告 Excel" variant="outline" :disabled="changed||busy" @click="download('xlsx','work')" />
+            <UButton label="收起" variant="ghost" color="neutral" @click="work=null" />
+          </div>
+        </div>
+        <div class="panel-body space-y-4">
+          <p class="text-sm text-muted">{{work.scope}}</p>
+          <section v-for="section in work.sections" :key="section.title">
+            <h3 class="font-semibold">{{section.title}}</h3>
+            <div v-if="section.rows.length" class="overflow-auto">
+              <table class="w-full text-sm work-table">
+                <thead><tr><th v-for="header in section.headers" :key="header">{{header}}</th></tr></thead>
+                <tbody><tr v-for="(row,i) in section.rows" :key="i">
+                  <td v-for="(cell,j) in row" :key="j">{{cell}}</td>
+                </tr></tbody>
+              </table>
+            </div>
+            <p v-else class="text-sm text-muted">当前筛选条件下没有记录。</p>
+          </section>
+        </div>
+      </section>
       <div class="stats-grid">
         <div v-for="card in [
           {label:'常态覆盖率',value:data.total.coverage},{label:'检查次数',value:data.total.inspections},
@@ -125,4 +169,5 @@ onBeforeUnmount(() => { sequence++ })
 <style scoped>
 th,td{padding:12px;text-align:left;white-space:nowrap;border-bottom:1px solid var(--border)}
 th:first-child,td:first-child{position:sticky;left:0;background:var(--ui-bg,white)}
+.work-table td{white-space:normal;overflow-wrap:anywhere;min-width:5em;max-width:40em}
 </style>

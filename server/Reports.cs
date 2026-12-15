@@ -29,6 +29,7 @@ public sealed partial class Store
             var scopeName = query.CommunityId.Length == 0 ? "全部" :
                 (GetCommunities().FirstOrDefault(x => x.Id == query.CommunityId)?.Name ?? "未知网格") + "（含下级）";
             var scope = $"网格：{scopeName}；状态：{ReportStatus(query.Status)}";
+            if (query.Kind == "work") return WorkReport(query, scopeName);
             if (query.Kind == "statistics")
             {
                 title = "工作统计";
