@@ -52,7 +52,7 @@ public static class WordExporter
         using var document = new Document(destination, true, report.Title, settings.StreetName);
         document.Paragraph(report.Title, "Title");
         document.Paragraph(report.Scope, "ReportInfo", indent: false);
-        document.Paragraph($"共 {report.Rows.Length} 条；生成日期：{Store.Today}", "ReportInfo", indent: false);
+        document.Paragraph($"共 {report.Sections?.Sum(s => s.Rows.Length) ?? report.Rows.Length} 条；生成日期：{Store.Today}", "ReportInfo", indent: false);
         if (report.Sections is { Length: > 0 } sections)
         {
             foreach (var section in sections)
