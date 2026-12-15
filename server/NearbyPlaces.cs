@@ -45,8 +45,11 @@ public sealed partial class Store
                 SELECT p.id,p.name,p.address,c.name,p.disabled,p.temporary,p.longitude,p.latitude,
                     p.name=$name COLLATE NOCASE,p.address=$address COLLATE NOCASE
                 FROM points p JOIN communities c ON c.id=p.community_id
-                WHERE (p.name=$name COLLATE NOCASE OR p.address=$address COLLATE NOCASE
-                    OR p.latitude BETWEEN $min AND $max)
+                WHERE p.rowid IN (
+                    SELECT rowid FROM points WHERE name=$name COLLATE NOCASE
+                    UNION ALL SELECT rowid FROM points WHERE address=$address COLLATE NOCASE
+                    UNION ALL SELECT rowid FROM points WHERE latitude BETWEEN $min AND $max
+                )
                     AND p.id<>$exclude
                     AND NOT EXISTS (SELECT 1 FROM community_records r WHERE r.kind='point-merge' AND r.parent_id=p.id);
                 """, null, ("$name", name), ("$address", address), ("$exclude", excludeId),
