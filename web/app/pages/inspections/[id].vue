@@ -527,7 +527,7 @@ watch(() => route.query.issue, revealIssue)
                         }}
                       </p>
                       <p class="whitespace-pre-wrap text-sm">{{ action.notes }}</p>
-                      <IssuePhotos v-if="action.photos.length" :photos="action.photos" />
+                      <IssueActionPhotos v-if="action.photos.length" :detail="detail" :issue-id="issue.id" :action="action" />
                     </div>
                   </div>
                   <p v-else class="text-xs text-muted">暂无办理记录</p></template
