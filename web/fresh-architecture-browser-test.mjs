@@ -152,6 +152,60 @@ export async function verifyFreshArchitecture({ browser, origin, api, test, boot
       await page.keyboard.press('Escape')
       await expect(page.getByLabel('标签', { exact: true })).toContainText('选择标签')
     })
+    await test('N07 detail relations and list query survive tab navigation', async () => {
+      await go('/matters?q=tab-memory&status=processing')
+      const tab = label => page.locator('.mobile-tabs').getByRole('link', { name: label, exact: true })
+      await tab('点位').click()
+      await page.waitForURL(url => url.hash.startsWith('#/points'))
+      await tab('事项').click()
+      await page.waitForURL(url => url.hash.startsWith('#/matters'))
+      const query = new URL(page.url().split('#')[1], origin).searchParams
+      assert.equal(query.get('q'), 'tab-memory')
+      assert.equal(query.get('status'), 'processing')
+      await go('/matters/' + matter.id)
+      await expect(page.locator('h1')).toHaveText(matter.title)
+      await expect(page.getByRole('heading', { name: '相关工作' })).toHaveCount(0)
+      await page.getByRole('button', { name: '编辑关联', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: '编辑关联', exact: true })
+      for (const name of ['标签', '关联点位', '关联排查', '关联活动'])
+        await expect(dialog.getByLabel(name, { exact: true })).toBeVisible()
+      await dialog.getByLabel('关联点位', { exact: true }).click()
+      const option = page.getByRole('option').filter({ hasText: point.name }).first()
+      await option.click()
+      await page.keyboard.press('Escape')
+      const saved = response('/matters/' + matter.id + '/relations', 'PUT')
+      await dialog.getByRole('button', { name: '保存', exact: true }).click()
+      assert.equal((await saved).status(), 200)
+      const data = await api('/matters/' + matter.id)
+      assert(data.matter.points.some(item => item.id === point.id))
+      assert(data.inspections.length && data.activities.length)
+      await expect(page.getByRole('heading', { name: '标签与关联', exact: true })).toBeVisible()
+      await page.screenshot({ path: path.join(evidence, 'matter-relations.png'), fullPage: true })
+    })
+    await test('N08 previous issues can be processed without submitting the new inspection', async () => {
+      const record = await api('/inspections', { method: 'POST', body: {
+        pointId: point.id, date: bootstrap.today, inspector: '核实人员', result: 'issues',
+        issues: [{ issueTypeId: bootstrap.issueTypes[0].id, description: '跟进历史问题回归', requirement: '清运', deadline: bootstrap.today }],
+      } })
+      const original = record.issues[0].id
+      await go('/inspections/new?pointId=' + point.id)
+      const row = page.getByTestId('previous-issues').locator('article').filter({ hasText: '跟进历史问题回归' })
+      await row.getByRole('button', { name: '仍未处理' }).click()
+      const memo = page.locator('#inspection-form textarea').last()
+      await expect(memo).toHaveValue(/跟进历史问题回归/)
+      for (const [button, status] of [['记录反馈', 'feedback'], ['复核问题', 'closed']]) {
+        await row.getByRole('button', { name: button }).click()
+        await page.getByTestId('batch-notes-1').fill('办理测试')
+        const done = response('/inspections/' + record.inspection.id + (status === 'closed' ? '/review' : '/feedback'), 'POST')
+        await page.getByTestId('batch-save').click()
+        assert.equal((await done).status(), 200)
+        await expect(page.getByTestId('batch-save')).toHaveCount(0)
+        assert.equal((await api('/issues/' + original)).issue.status, status)
+        await expect(memo).toHaveValue(/跟进历史问题回归/)
+      }
+      await expect(row).toHaveCount(0)
+      assert(new URL(page.url()).hash.startsWith('#/inspections/new'))
+    })
     assert.deepEqual(errors, [], 'New domain pages must not produce browser errors')
     return { matterId: matter.id, tagId: tag.id, attachmentId: attachment.id, attachmentName: attachment.name, attachmentSize: attachment.size, attachmentSha256: attachment.sha256 }
   } catch (error) {
