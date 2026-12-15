@@ -31,32 +31,31 @@ public sealed partial class Store
             var scope = $"网格：{scopeName}；状态：{ReportStatus(query.Status)}";
             if (query.Kind == "statistics")
             {
-                title = "工作统计"; headers = ["编号", "分组", "在用场所", "已查场所", "检查次数", "未完成检查", "问题数", "已完成整改", "尚未完成且超期"];
+                title = "工作统计";
                 var statistics = GetStatistics(query.From, query.To, query.CommunityId);
-                var gridRows = new[] { statistics.Total }.Concat(statistics.Grids).Select(x => new[] {
-                    x.Id, x.Name, x.Places.ToString(CultureInfo.InvariantCulture), x.CheckedPlaces.ToString(CultureInfo.InvariantCulture),
-                    x.Inspections.ToString(CultureInfo.InvariantCulture), x.Incomplete.ToString(CultureInfo.InvariantCulture),
-                    x.Issues.ToString(CultureInfo.InvariantCulture), x.Closed.ToString(CultureInfo.InvariantCulture),
-                    x.Overdue.ToString(CultureInfo.InvariantCulture)
-                }).ToArray();
-                var typeRows = statistics.Types.Select(x => new[] {
-                    x.Id, x.Name, "—", x.CheckedPlaces.ToString(CultureInfo.InvariantCulture),
-                    x.Inspections.ToString(CultureInfo.InvariantCulture), x.Incomplete.ToString(CultureInfo.InvariantCulture),
-                    x.Issues.ToString(CultureInfo.InvariantCulture), x.Closed.ToString(CultureInfo.InvariantCulture),
-                    x.Overdue.ToString(CultureInfo.InvariantCulture)
-                }).ToArray();
-                // Preserve an explicit section boundary for spreadsheet exports.
-                rows.Add(["", "【按网格】", "", "", "", "", "", "", ""]);
+                headers = ["编号", "分组", "在用常态", "已查常态", "常态覆盖率", "在用临时", "已查临时", "停用", "停用场所已查",
+                    "检查次数", "未完成检查", "问题数", "待整改", "待复查", "已完成整改", "尚未完成且超期", "曾退回", "重复整改"];
+                static string Count(int value) => value.ToString(CultureInfo.InvariantCulture);
+                static string[] Values(StatisticsRow row, bool type) => [
+                    row.Id, row.Name, type ? "—" : Count(row.Places), Count(row.CheckedPlaces), row.Coverage,
+                    type ? "—" : Count(row.TemporaryPlaces), Count(row.CheckedTemporary),
+                    type ? "—" : Count(row.DisabledPlaces), Count(row.CheckedDisabled),
+                    Count(row.Inspections), Count(row.Incomplete), Count(row.Issues), Count(row.Pending), Count(row.Awaiting),
+                    Count(row.Closed), Count(row.Overdue), Count(row.Returned), Count(row.Repeated)
+                ];
+                var gridRows = new[] { statistics.Total }.Concat(statistics.Grids).Select(x => Values(x, false)).ToArray();
+                var typeRows = statistics.Types.Select(x => Values(x, true)).ToArray();
+                string[] Divider(string label) => ["", label, .. Enumerable.Repeat("", headers.Length - 2)];
+                rows.Add(Divider("【按网格】"));
                 rows.AddRange(gridRows);
-                rows.Add(["", "【按检查类型】", "", "", "", "", "", "", ""]);
+                rows.Add(Divider("【按检查类型】"));
                 rows.AddRange(typeRows);
                 sections = [
-                    new("按网格", ["名称", "在用场所", "已查场所", "检查次数", "未完成检查", "问题数", "已完成整改", "超期"],
-                        gridRows.Select(x => x.Skip(1).ToArray()).ToArray()),
-                    new("按检查类型", ["检查类型", "已查场所", "检查次数", "未完成检查", "问题数", "已完成整改", "超期"],
-                        typeRows.Select(x => x.Skip(3).Prepend(x[1]).ToArray()).ToArray())
+                    new("按网格", headers[1..], gridRows.Select(x => x[1..]).ToArray()),
+                    new("按检查类型", ["检查类型", headers[3], headers[6], .. headers[8..]],
+                        typeRows.Select(x => new[] { x[1], x[3], x[6] }.Concat(x[8..]).ToArray()).ToArray())
                 ];
-                scope = $"检查日期：{statistics.From} 至 {statistics.To}；整改为这些检查发现问题的当前状态；" + scope;
+                scope = $"检查日期：{statistics.From} 至 {statistics.To}；{scope}；覆盖率按在用常态场所去重，未完成和跨网格调动前的检查不计覆盖。整改为这些检查发现问题的当前状态，重复整改指同一问题至少两次反馈。";
             }
             else if (query.Kind == "places")
             {

@@ -52,4 +52,53 @@ public sealed class GridStatisticsTests
         Assert.Equal("临时", selected[^1]);
         Assert.Empty(store.GetReport(new("places", Ids: [id], Temporary: "false")).Rows);
     }
+
+    [Fact]
+    public void CoverageDeduplicatesCompletedRegularPlacesAndSeparatesDisabledAndTemporary()
+    {
+        using var env = new V2Environment();
+        using var store = env.Open();
+        var place = env.CreatePoint(store);
+        var inactive = store.SavePoint(null, new("已停用", place.CommunityId, place.TypeId, "地址"));
+        var unfinished = store.SavePoint(null, new("未完成", place.CommunityId, place.TypeId, "地址"));
+        foreach (var id in new[] { place.Id, place.Id, inactive.Id })
+            store.CreateInspection(new(id, Store.Today, "张三", "normal"));
+        store.SetPointDisabled(inactive.Id, new(true, store.GetPoint(inactive.Id).Revision));
+        store.CreateInspection(new(unfinished.Id, Store.Today, "张三", "incomplete", IncompleteReason: "未开门"));
+        store.CreateInspection(new(null, Store.Today, "张三", "normal", NewPoint: new("临时", place.CommunityId, place.TypeId, "地址")));
+        var summary = store.GetStatistics(Store.Today, Store.Today, place.CommunityId);
+        Assert.Equal(5, summary.Total.Inspections);
+        Assert.Equal(1, summary.Total.Incomplete);
+        Assert.Equal(2, summary.Total.Places);
+        Assert.Equal(1, summary.Total.CheckedPlaces);
+        Assert.Equal("50%", summary.Total.Coverage);
+        Assert.Equal(1, summary.Total.TemporaryPlaces);
+        Assert.Equal(1, summary.Total.CheckedTemporary);
+        Assert.Equal(1, summary.Total.DisabledPlaces);
+        Assert.Equal(1, summary.Total.CheckedDisabled);
+        Assert.Equal("—", Assert.Single(summary.Types).Coverage);
+    }
+
+    [Fact]
+    public void RepeatedFeedbackAndReturnsCountOncePerIssue()
+    {
+        using var env = new V2Environment();
+        using var store = env.Open();
+        var place = env.CreatePoint(store);
+        var inspection = store.CreateInspection(new(place.Id, Store.Today, "张三", "issues",
+            Issues: [new("占道", "清理", Store.Today), new("堆积", "清理", Store.Today)]));
+        var id = inspection.Issues[0].Id;
+        for (int i = 0; i < 3; i++)
+        {
+            if (i > 0) store.ReturnIssue(id, new("继续清理", store.GetIssue(id).Revision));
+            store.RecordFeedback(id, new(Store.Today, "已清理", Revision: store.GetIssue(id).Revision));
+        }
+        var total = store.GetStatistics(Store.Today, Store.Today, "").Total;
+        Assert.Equal(1, total.Inspections);
+        Assert.Equal(2, total.Issues);
+        Assert.Equal(1, total.Awaiting);
+        Assert.Equal(1, total.Pending);
+        Assert.Equal(1, total.Returned);
+        Assert.Equal(1, total.Repeated);
+    }
 }

@@ -5,7 +5,13 @@ namespace StreetEcoTool;
 
 public sealed record TypeReminder(string PointId, string PointName, string CommunityId, string CommunityName, string TypeId, string TypeName, string PeriodFrom, string PeriodTo, string? LastDate);
 public sealed record TypeReminderGroup(int Count, TypeReminder[] Items);
-public sealed record StatisticsRow(string Id, string Name, int Places, int CheckedPlaces, int Inspections, int Incomplete, int Issues, int Closed, int Overdue);
+public sealed record StatisticsRow(string Id, string Name, int Places, int CheckedPlaces, int Inspections, int Incomplete, int Issues, int Closed, int Overdue,
+    int TemporaryPlaces = 0, int DisabledPlaces = 0, int CheckedTemporary = 0, int CheckedDisabled = 0,
+    int Awaiting = 0, int Repeated = 0, int Returned = 0)
+{
+    public int Pending => Issues - Closed - Awaiting;
+    public string Coverage => Places == 0 ? "—" : (100m * CheckedPlaces / Places).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+}
 public sealed record StatisticsDto(string From, string To, StatisticsRow Total, StatisticsRow[] Grids, StatisticsRow[] Types);
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(TypeReminder[]))]
@@ -47,13 +53,7 @@ public sealed partial class Store
         {
             var start = DateText(string.IsNullOrWhiteSpace(from) ? Today[..8] + "01" : from, "开始日期");
             var end = DateText(string.IsNullOrWhiteSpace(to) ? Today : to, "结束日期"); CheckDateRange(start, end);
-            var records = ReadInspectionList($"WHERE n.inspection_date>=$from AND n.inspection_date<=$to AND {InspectionGridFilter};", [("$from", start), ("$to", end), ("$community", communityId ?? "")]);
-            var places = new List<PointDto>();
-            for (var page = 1;; page++) { var batch = ListPoints(new(CommunityId: communityId, Page: page, PageSize: 100)); places.AddRange(batch.Items); if (page * batch.PageSize >= batch.Total) break; }
-            StatisticsRow Row(string id, string name, InspectionDto[] list, int placeCount) => new(id, name, placeCount, list.Where(x => x.Result != "incomplete").Select(x => x.PointId).Distinct().Count(), list.Length, list.Count(x => x.Result == "incomplete"), list.Sum(x => x.IssueCount), list.Sum(x => x.ClosedCount), list.Sum(x => x.OverdueCount));
-            var grids = IncludedGrids(communityId).Select(x => Row(x.Id, x.Name, records.Where(n => n.CommunityId == x.Id).ToArray(), places.Count(p => p.CommunityId == x.Id))).ToArray();
-            var types = records.GroupBy(x => x.InspectionTypeId).Select(x => Row(x.Key, x.First().InspectionTypeName.Length > 0 ? x.First().InspectionTypeName : "未分类", x.ToArray(), 0)).ToArray();
-            return new(start, end, Row("all", "合计", records, places.Count), grids, types);
+            return AggregateStatistics(start, end, communityId ?? "");
         }
     }
     public void MapStatisticsApi(WebApplication app)
