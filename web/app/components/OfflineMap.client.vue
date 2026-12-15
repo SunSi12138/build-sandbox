@@ -318,7 +318,12 @@ function refreshViewport() {
     }
     sync(key, new Point([x / members.length, y / members.length]), { clusterSize: members.length, clusterColor })
   }
-  if (obsolete.size) display.removeFeatures([...obsolete.values()])
+  if (obsolete.size) {
+    display.removeFeatures([...obsolete.values()])
+    // A display feature may share a geometry with the long-lived spatial index.
+    // Detach its geometry change listener when it leaves the viewport.
+    for (const f of obsolete.values()) f.setGeometry(undefined)
+  }
   if (additions.length) display.addFeatures(additions)
 }
 function tileLayer(item: MapLayer, report = false): NativeTileLayer {
