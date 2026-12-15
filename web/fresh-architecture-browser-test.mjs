@@ -66,7 +66,7 @@ export async function verifyFreshArchitecture({ browser, origin, api, test, boot
       await page.getByTestId('matter-action-save').click()
       assert.equal((await saved).status(), 200)
       assert.equal((await api('/matters/' + matter.id)).matter.status, 'processing')
-      await page.getByRole('button', { name: '办结事项', exact: true }).click()
+      await page.getByRole('button', { name: '办结', exact: true }).click()
       await page.getByLabel('办结结论', { exact: true }).click()
       await expect(page.getByRole('option', { name: '已解决', exact: true })).toBeDisabled()
       await page.getByRole('option', { name: '已移交', exact: true }).click()
