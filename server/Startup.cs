@@ -260,6 +260,7 @@ internal static class Startup
 
         Api.Map(app, store);
         CommunityApi.Map(app, store);
+        store.MapCommunityOperations(app);
         PhotoApi.Map(app, store);
         store.MapBackupApi(app);
         store.MapWordApi(app);
