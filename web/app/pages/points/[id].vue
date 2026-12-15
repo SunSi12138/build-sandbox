@@ -100,12 +100,7 @@ watch(id, () => { detail.value = null; void load() }, { immediate: true })
         ><StatusBadge v-if="detail.point.temporary" tone="outline">临时</StatusBadge
         ><StatusBadge v-if="detail.point.disabled" tone="neutral">已停用</StatusBadge></template
       ><template v-if="detail" #actions
-        ><UButton
-          :to="{ path: '/inspections/new', query: { pointId: id } }"
-          :disabled="detail.point.disabled"
-          class="header-action"
-          ><span class="mobile-only">排查</span><span class="desktop-only">新增排查</span></UButton
-        ><UButton :to="{ path: '/activities/new', query: { pointId: id, template: 'remediation' } }" :disabled="detail.point.disabled" color="neutral" variant="outline" class="header-action" data-testid="point-new-activity"><span class="mobile-only">整治</span><span class="desktop-only">新增整治</span></UButton><UDropdownMenu :items="menu"
+        ><UDropdownMenu :items="menu"
           ><UButton
             icon="i-lucide-ellipsis"
             color="neutral"
@@ -206,12 +201,7 @@ watch(id, () => { detail.value = null; void load() }, { immediate: true })
         <section class="panel">
           <div class="panel-head">
             <h2 class="section-title">历史排查</h2>
-            <UButton
-              :to="`/inspections?pointId=${id}`"
-              label="查看全部"
-              color="neutral"
-              variant="link"
-            />
+            <UButton :to="{ path: '/inspections/new', query: { pointId: id } }" :disabled="detail.point.disabled" icon="i-lucide-plus" label="新增排查" variant="link" />
           </div>
           <InspectionRow
             v-for="record in detail.inspections"
@@ -222,7 +212,7 @@ watch(id, () => { detail.value = null; void load() }, { immediate: true })
         </section>
         <PointAttachments :point-id="id" />
         <section class="panel" data-testid="activity-history">
-          <div class="panel-head"><h2 class="section-title">相关活动</h2><UButton :to="`/activities?pointId=${id}`" label="查看全部" color="neutral" variant="link" /></div>
+          <div class="panel-head"><h2 class="section-title">相关活动</h2><UButton :to="{ path: '/activities/new', query: { pointId: id, template: 'remediation' } }" :disabled="detail.point.disabled" data-testid="point-new-activity" icon="i-lucide-plus" label="新增整治" variant="link" /></div>
           <NuxtLink v-for="record in detail.activities ?? []" :key="record.id" :to="{ path: `/activities/${record.id}`, query: { returnTo: `/points/${id}` } }" class="list-row"><div class="row-body"><p class="row-title"><span>{{ record.name }}</span></p><p class="row-secondary">{{ record.date }} · {{ record.typeName }}</p></div></NuxtLink>
           <EmptyState v-if="!detail.activities?.length" title="暂无相关活动" />
         </section> </template

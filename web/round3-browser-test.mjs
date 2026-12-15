@@ -59,9 +59,9 @@ export async function verifyRound3({ browser, origin, directOrigin, api, test, r
       await expect(page.getByTestId('name-tags').filter({ hasText: '环卫所' })).toContainText('孙八')
       await go('/points/' + point.id)
       await expect(page.getByTestId('activity-history')).toContainText('甲点位整治')
-      await page.getByTestId('activity-history').getByRole('link', { name: '查看全部' }).click()
-      await expect(page.getByTestId('activity-row')).toHaveCount(1)
-      assert(new URL(page.url().split('#')[1], origin).searchParams.get('pointId') === point.id)
+      await expect(page.getByTestId('activity-history').getByRole('link', { name: '新增整治' })).toBeVisible()
+      await expect(page.getByRole('link', { name: '新增排查', exact: true })).toBeVisible()
+      await expect(page.getByRole('link', { name: '查看全部', exact: true })).toHaveCount(0)
     })
 
     await test('R3 temporary remediation activity draft, coordinates, failed atomic save and history', async () => {
