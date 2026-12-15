@@ -101,10 +101,6 @@ watch(id, () => { detail.value = null; void load() }, { immediate: true })
         ><StatusBadge v-if="detail.point.disabled" tone="neutral">已停用</StatusBadge></template
       ><template v-if="detail" #actions
         ><UButton
-          label="编辑"
-          color="neutral"
-          variant="outline"
-          @click="editorOpen = true" /><UButton
           :to="{ path: '/inspections/new', query: { pointId: id } }"
           :disabled="detail.point.disabled"
           class="header-action"
@@ -121,7 +117,7 @@ watch(id, () => { detail.value = null; void load() }, { immediate: true })
         <RecordRelations kind="point" :id="id" :tags="detail.point.tags" :matters="detail.matters" @changed="load" />
         <section class="panel">
           <div class="panel-head">
-            <h2 class="section-title">基本信息</h2>
+            <h2 class="section-title">基本信息</h2><UButton label="编辑信息" color="neutral" variant="link" @click="editorOpen = true" />
           </div>
           <dl class="detail-grid panel-body">
             <div>

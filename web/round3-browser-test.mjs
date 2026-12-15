@@ -101,7 +101,7 @@ export async function verifyRound3({ browser, origin, directOrigin, api, test, r
       assert.equal(created.activities[0].id, temporaryRemediation.activity.id)
       await go('/points/' + created.point.id)
       await expect(page.getByTestId('activity-history')).toContainText('丙点位整治')
-      await page.getByRole('button', { name: '编辑', exact: true }).click()
+      await page.getByRole('button', { name: '编辑信息', exact: true }).click()
       const editor = page.getByRole('dialog', { name: '编辑点位', exact: true })
       await expect(editor.getByTestId('photo-file-input')).toHaveCount(1)
       await expect(editor.getByRole('button', { name: '编辑位置', exact: true })).toBeVisible()

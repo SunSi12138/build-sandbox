@@ -149,8 +149,6 @@ async function exportRecord(kind: string) {
   }
 }
 const moreItems = computed(() => [
-  { label: '编辑排查信息', onSelect: openEdit },
-  { label: '更换关联点位', onSelect: () => { reassignOpen.value = true } },
   {
     label: '删除排查',
     color: 'error' as const,
@@ -453,7 +451,7 @@ watch(() => route.query.issue, revealIssue)
         <RecordRelations kind="inspection" :id="detail.inspection.id" :tags="detail.inspection.tags" :matters="detail.inspection.matters" :point-id="detail.inspection.pointId" :point-name="detail.inspection.pointName" @reassign="reassignOpen = true" @changed="load" />
         <section class="panel">
           <div class="panel-head">
-            <h2 class="section-title">基本信息</h2>
+            <h2 class="section-title">基本信息</h2><UButton label="编辑信息" color="neutral" variant="link" @click="openEdit" />
             <UButton v-if="detail.inspection.pointTemporary" :to="`/points/${detail.inspection.pointId}`" label="编辑点位性质" data-testid="edit-point-nature" variant="link" />
           </div>
           <dl class="detail-grid panel-body">

@@ -11,8 +11,7 @@ const reassignOpen = ref(false)
 const pendingLinkedIssues = computed(() => detail.value?.activity.template === 'remediation' ? detail.value.activity.relatedIssues.filter(issue => issue.status === 'pending') : [])
 const remediationWithoutIssue = computed(() => detail.value?.activity.template === 'remediation' && detail.value.activity.pointId && !detail.value.activity.relatedIssues.length)
 const back = computed(() => { const value = queryText(route.query.returnTo); return value === '/activities' || value.startsWith('/activities?') || /^\/(?:points|matters)\/[0-9a-f]{32}(?:\?.*)?$/.test(value) ? value : '/activities' })
-const menu = computed(() => [[{ label: '编辑', icon: 'i-lucide-pencil', to: `/activities/new?edit=${id.value}` },
-  ...(detail.value?.activity.pointId ? [{ label: '更换关联点位', onSelect: () => { reassignOpen.value = true } }] : []),
+const menu = computed(() => [[
   { label: '删除活动', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => { actionError.value = ''; deleteOpen.value = true } }]])
 useHead({ title: () => `${detail.value?.activity.name ?? '活动详情'} · 街道生态环保` })
 const detailRequest = useLatestRequest()
@@ -72,7 +71,7 @@ watch(id, () => { detail.value = null; void load() }, { immediate: true })
           </div>
         </section>
         <section class="panel">
-          <div class="panel-head"><h2 class="section-title">基本信息</h2></div>
+          <div class="panel-head"><h2 class="section-title">基本信息</h2><UButton label="编辑信息" color="neutral" variant="link" :to="`/activities/new?edit=${id}`" /></div>
           <div class="panel-body"><dl class="detail-grid">
             <div class="detail-wide"><dt>活动名称</dt><dd>{{ detail.activity.name }}</dd></div>
             <div><dt>活动类型</dt><dd>{{ detail.activity.typeName }}</dd></div>

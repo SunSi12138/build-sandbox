@@ -167,7 +167,7 @@ export async function verifyConsistency({ browser, origin, directOrigin, api, te
       await page.screenshot({ path: path.join(evidence, 'scan-map-1440.png'), fullPage: true, animations: 'disabled' })
       await page.setViewportSize({ width: 375, height: 812 })
       await go('/points/' + point.id)
-      await page.getByRole('button', { name: '编辑', exact: true }).click()
+      await page.getByRole('button', { name: '编辑信息', exact: true }).click()
       const editor = page.getByRole('dialog', { name: '编辑点位', exact: true })
       await editor.getByRole('button', { name: '编辑位置', exact: true }).click()
       const picker = page.getByRole('dialog', { name: '标记位置', exact: true })
