@@ -2,6 +2,7 @@
 import type { MapState, MapFeature, GeoShape, CommunityRecord, UseData, PurposeData } from '~/types/community'
 import type { PointDto, PointDetailDto, CommunityDto } from '~/types/api'
 import { errorMessage } from '~/utils/format'
+import type { SpatialResult, SpatialTool } from '~/utils/mapGeometry'
 import { mapTopics, mapLegend, type MapTopic } from '~/utils/mapTopics'
 import { gridDescendants } from '~/utils/gridTree'
 const route=useRoute(),router=useRouter()
@@ -67,7 +68,52 @@ function mayLeaveMap(){
   return true
 }
 function closeUse(){if(mayLeaveUse()){useOpen.value=false;mobilePane.value='place'}}
-function beginDrawing(){editingTarget.value=null;closePlace()}
+const spatialPanel = useTemplateRef('spatialPanel')
+const spatialOpen = ref(false)
+const spatialTool = ref<SpatialTool | null>(null)
+const spatialResult = shallowRef<SpatialResult | null>(null)
+function clearSpatial() {
+  spatialTool.value = null
+  spatialResult.value = null
+}
+function resetSpatial() {
+  if (spatialTool.value || spatialResult.value) canvas.value?.cancel()
+  clearSpatial()
+}
+function closeSpatial() {
+  resetSpatial()
+  spatialOpen.value = false
+}
+function toggleSpatial() {
+  if (spatialOpen.value) return closeSpatial()
+  if (pending.value || sketching.value || editingTarget.value || !mayLeaveUse()) return
+  if (selected.value) {
+    clearPlaceSelection()
+    void router.replace({ query: { ...route.query, place: undefined } })
+  }
+  filterOpen.value = layerOpen.value = searchResults.value = false
+  canvas.value?.cancel()
+  spatialOpen.value = true
+}
+function startSpatial(kind: SpatialTool) {
+  error.value = ''
+  if (!canvas.value?.beginTool(kind)) {
+    error.value = '请先完成或放弃地图上的标记。'
+    return
+  }
+  spatialTool.value = kind
+  spatialResult.value = null
+}
+function finishSpatial() {
+  if (!canvas.value?.finishTool()) error.value = spatialTool.value === 'line' ? '测距至少需要两个点。' : '请至少标记三个点。'
+}
+function showSpatialResult(value: SpatialResult) {
+  if (!spatialOpen.value || value.kind !== spatialTool.value) return
+  error.value = ''
+  spatialTool.value = null
+  spatialResult.value = value
+}
+function beginDrawing(){closeSpatial();editingTarget.value=null;closePlace()}
 function cancelGeometry(){canvas.value?.cancel();editingTarget.value=null}
 const currentUse=computed(()=>uses.value.find(x=>x.id===useId.value)??null)
 const shownUses=computed(()=>uses.value.filter(x=>showEnded.value||(!x.archived&&x.data.state!=='已结束')))
@@ -144,7 +190,7 @@ async function load() {
     }
   }
 }
-async function choose(item:MapFeature,focus=true,confirmed=false,updateRoute=true){if(!confirmed&&!mayLeaveUse())return;if(updateRoute)void router.replace({query:{...route.query,place:item.kind==='point'?item.id:undefined}});const request=++selectionSequence;searchResults.value=false;filterOpen.value=false;selected.value=item;detail.value=null;uses.value=[];useOpen.value=false;inspectionId.value='';mobilePane.value='place';error.value='';if(focus)canvas.value?.focus(item.shape);if(item.kind!=='point')return;try{const [place,records]=await Promise.all([$fetch<PointDetailDto>(`/api/points/${item.id}`),$fetch<CommunityRecord<UseData>[]>('/api/records/use',{query:{parentId:item.id,all:true}})]);if(request!==selectionSequence)return;detail.value=place;uses.value=records;const active=records.filter(x=>!x.archived&&x.data.state!=='已结束');if(active.length===1){useId.value=active[0]!.id;useOpen.value=true}}catch(e){if(request===selectionSequence)error.value=errorMessage(e)}}
+async function choose(item:MapFeature,focus=true,confirmed=false,updateRoute=true){if(!confirmed&&!mayLeaveUse())return;closeSpatial();if(updateRoute)void router.replace({query:{...route.query,place:item.kind==='point'?item.id:undefined}});const request=++selectionSequence;searchResults.value=false;filterOpen.value=false;selected.value=item;detail.value=null;uses.value=[];useOpen.value=false;inspectionId.value='';mobilePane.value='place';error.value='';if(focus)canvas.value?.focus(item.shape);if(item.kind!=='point')return;try{const [place,records]=await Promise.all([$fetch<PointDetailDto>(`/api/points/${item.id}`),$fetch<CommunityRecord<UseData>[]>('/api/records/use',{query:{parentId:item.id,all:true}})]);if(request!==selectionSequence)return;detail.value=place;uses.value=records;const active=records.filter(x=>!x.archived&&x.data.state!=='已结束');if(active.length===1){useId.value=active[0]!.id;useOpen.value=true}}catch(e){if(request===selectionSequence)error.value=errorMessage(e)}}
 function clearPlaceSelection(){++selectionSequence;selected.value=null;detail.value=null;uses.value=[];useOpen.value=false;inspectionId.value=''}
 function closePlace(){if(!mayLeaveUse())return;void router.replace({query:{...route.query,place:undefined}});clearPlaceSelection()}
 function openUse(record:CommunityRecord<UseData>|null){if(!mayLeaveUse())return;useId.value=record?.id??'';useOpen.value=true;mobilePane.value='use'}
@@ -234,6 +280,7 @@ watch([()=>route.query.place, listMode, mapLoaded, mapReady,()=>mapState.value.f
 },{immediate:true})
 watch(listMode, mode => {
   if (mode) {
+    closeSpatial()
     stopRefresh()
     mapReady.value = false
     mapLoaded.value = false
@@ -255,8 +302,9 @@ useHead({title:'社区地图'})
 </script>
 <template>
   <PointsList v-if="listMode" embedded @view-map="switchMode('map')" />
-  <div v-else class="community-map" :class="{'panes-open':selected&&!pending}" data-testid="map-workspace">
-    <OfflineMap ref="canvas" v-model="pending" :topic="topic" :features="filtered" :layers="mapState.layers" :selected-id="selected?.id" :focus-padding="focusPadding" immersive :load-depth="loadDepth" :export-features="exportFeatures" height="100%" @choose="choose" @edit="editFeature" @begin="beginDrawing" @sketching="sketching=$event" :editable="!usePanel?.dirty && !usePanel?.busy" @ready="mapReady=true" @reload-layers="reloadMapLayers" />
+  <div v-else class="community-map" :class="{'panes-open':selected&&!pending,'spatial-open':spatialOpen}" data-testid="map-workspace">
+    <OfflineMap ref="canvas" v-model="pending" :topic="topic" :features="filtered" :layers="mapState.layers" :selected-id="selected?.id" :focus-padding="focusPadding" immersive :load-depth="loadDepth" :export-features="exportFeatures" height="100%" @choose="choose" @edit="editFeature" @begin="beginDrawing" @sketching="sketching=$event" :editable="!spatialOpen && !usePanel?.dirty && !usePanel?.busy"
+      :highlighted-ids="spatialPanel?.highlightedIds" @tool-result="showSpatialResult" @tool-cancel="clearSpatial" @ready="mapReady=true" @reload-layers="reloadMapLayers" />
     <div class="map-search floating">
       <div class="flex gap-2">
         <UInput v-model="query" @update:model-value="searchChanged" @focus="searchChanged" @keydown.esc="searchResults=false"
@@ -302,9 +350,17 @@ useHead({title:'社区地图'})
         <p v-if="!matches.length" class="p-2 text-muted">{{ loading?'搜索中…':'没有匹配场所' }}</p>
       </div>
     </div>
-    <button v-if="topic!=='base'&&!selected&&!pending&&!layerOpen" class="topic-badge floating text-xs"
+    <button v-if="!spatialOpen&&topic!=='base'&&!selected&&!pending&&!layerOpen" class="topic-badge floating text-xs"
       aria-label="查看专题图例" title="查看专题图例" @click="openLayers">{{ topicLabel }} · 图例</button>
-    <div class="grid-toolbar floating"><GridTreeSelect v-model="filter.grid" allow-all placeholder="选择地图网格" @update:model-value="gridChanged" /></div>
+    <div class="grid-toolbar floating">
+      <GridTreeSelect v-model="filter.grid" allow-all placeholder="选择地图网格" @update:model-value="gridChanged" />
+      <UButton label="空间工具" icon="i-lucide-scan" title="框选、圈选、测距和测面积" :variant="spatialOpen?'solid':'outline'"
+        :disabled="!mapReady||!!pending||sketching||!!editingTarget" @click="toggleSpatial" />
+    </div>
+    <MapSpatialPanel v-if="spatialOpen" ref="spatialPanel" class="spatial-panel floating"
+      :places="matches" :active="spatialTool" :result="spatialResult"
+      @start="startSpatial" @undo="canvas?.undoTool()" @finish="finishSpatial" @reset="resetSpatial"
+      @close="closeSpatial" @locate="item=>canvas?.focus(item.shape)" />
     <UAlert v-if="error" :description="error" color="error" class="map-error" closable @update:open="value=>{if(!value)error=''}" />
     <div v-if="pending" class="map-save floating">
       <strong>{{ editingTarget ? `修改${editingTarget.kind==='grid'?'网格边界':'场所位置'} · ${editingTarget.name}` : pending.type==='Point'?'已标记位置':`已画 ${pending.type==='MultiPolygon'?pending.areas?.length:1} 个区域` }}</strong>
@@ -343,9 +399,11 @@ useHead({title:'社区地图'})
   </div>
 </template>
 <style scoped>
+.spatial-panel{position:absolute;top:78px;left:14px;width:340px;max-height:calc(100% - 110px);padding:12px;overflow:auto;overscroll-behavior:contain;z-index:7}
+@media(max-width:900px){.spatial-panel{top:auto;bottom:28px;left:12px;width:min(340px,calc(100% - 24px));max-height:44%}.spatial-open .grid-toolbar{top:74px}}
 .topic-badge{position:absolute;left:14px;bottom:50px;z-index:3;padding:7px 12px;cursor:pointer}
-.community-map{container-type:inline-size;position:relative;width:100%;height:100%;isolation:isolate;background:#e6e9e5}.floating{background:white;border:1px solid #dfe5e0;border-radius:12px;box-shadow:0 4px 20px #17211e24}.map-search{max-height:calc(100% - 44px);overflow:auto;overscroll-behavior:contain;position:absolute;left:14px;top:14px;width:340px;padding:10px;z-index:12}.map-search-results{max-height:270px;overflow:auto;margin-top:8px}.map-search-results button{display:block;width:100%;padding:9px;text-align:left;border-top:1px solid var(--border)}.map-error{position:absolute;left:370px;right:20px;top:80px;z-index:20}.map-save{position:absolute;bottom:45px;left:50%;transform:translateX(-50%);max-width:calc(100% - 140px);padding:14px;z-index:9}.map-pane-stack{position:absolute;top:78px;left:14px;bottom:34px;z-index:7;display:flex;gap:10px;max-width:calc(100% - 85px);pointer-events:none;align-items:flex-start}.map-pane{width:340px;max-height:100%;display:flex;flex-direction:column;pointer-events:auto;overflow:hidden;flex-shrink:0}.map-pane header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px;border-bottom:1px solid var(--border);flex:none}.map-pane h2{font-size:17px;font-weight:600;line-height:25px}.map-pane header small{font-size:12px;color:var(--text-3)}.pane-scroll{padding:14px;overflow:auto;overscroll-behavior:contain;min-height:0}.place-cover{margin:-14px -14px 12px}.place-cover img{width:100%;max-height:180px;object-fit:cover}.pane-section{border-top:1px solid var(--border);padding-top:14px;margin-top:16px}.pane-section h3{font-weight:600}.pane-section h3 small{color:var(--text-3);font-weight:400}.pane-record{display:flex;align-items:center;gap:10px;width:100%;padding:12px 6px;text-align:left;border-bottom:1px solid var(--border);border-radius:4px}.pane-record strong{display:block;font-weight:500}.pane-record small{display:block;font-size:12px;color:var(--text-3);line-height:20px}.pane-record.active{background:var(--brand-50)}.map-hint{position:absolute;bottom:38px;left:14px;padding:9px 13px;color:var(--text-3);font-size:12px;z-index:3}.grid-toolbar{position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:11;display:flex;gap:10px;align-items:center;padding:8px 10px;max-width:360px}.grid-toolbar>:first-child{width:190px}.grid-toolbar :deep(button[role='switch']){width:32px!important;height:18px!important;min-width:32px!important;min-height:18px!important}.grid-toolbar>:last-child{white-space:nowrap;flex:none}.map-mobile-tabs{display:none}.map-pane :deep(.detail-grid){grid-template-columns:repeat(2,minmax(0,1fr))}
+.community-map{container-type:inline-size;position:relative;width:100%;height:100%;isolation:isolate;background:#e6e9e5}.floating{background:white;border:1px solid #dfe5e0;border-radius:12px;box-shadow:0 4px 20px #17211e24}.map-search{max-height:calc(100% - 44px);overflow:auto;overscroll-behavior:contain;position:absolute;left:14px;top:14px;width:340px;padding:10px;z-index:12}.map-search-results{max-height:270px;overflow:auto;margin-top:8px}.map-search-results button{display:block;width:100%;padding:9px;text-align:left;border-top:1px solid var(--border)}.map-error{position:absolute;left:370px;right:20px;top:80px;z-index:20}.map-save{position:absolute;bottom:45px;left:50%;transform:translateX(-50%);max-width:calc(100% - 140px);padding:14px;z-index:9}.map-pane-stack{position:absolute;top:78px;left:14px;bottom:34px;z-index:7;display:flex;gap:10px;max-width:calc(100% - 85px);pointer-events:none;align-items:flex-start}.map-pane{width:340px;max-height:100%;display:flex;flex-direction:column;pointer-events:auto;overflow:hidden;flex-shrink:0}.map-pane header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px;border-bottom:1px solid var(--border);flex:none}.map-pane h2{font-size:17px;font-weight:600;line-height:25px}.map-pane header small{font-size:12px;color:var(--text-3)}.pane-scroll{padding:14px;overflow:auto;overscroll-behavior:contain;min-height:0}.place-cover{margin:-14px -14px 12px}.place-cover img{width:100%;max-height:180px;object-fit:cover}.pane-section{border-top:1px solid var(--border);padding-top:14px;margin-top:16px}.pane-section h3{font-weight:600}.pane-section h3 small{color:var(--text-3);font-weight:400}.pane-record{display:flex;align-items:center;gap:10px;width:100%;padding:12px 6px;text-align:left;border-bottom:1px solid var(--border);border-radius:4px}.pane-record strong{display:block;font-weight:500}.pane-record small{display:block;font-size:12px;color:var(--text-3);line-height:20px}.pane-record.active{background:var(--brand-50)}.map-hint{position:absolute;bottom:38px;left:14px;padding:9px 13px;color:var(--text-3);font-size:12px;z-index:3}.grid-toolbar{position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:11;display:flex;gap:10px;align-items:center;padding:8px 10px;max-width:360px}.grid-toolbar>:first-child{width:190px;min-width:0;flex:1 1 190px;overflow:hidden}.grid-toolbar :deep(button[role='switch']){width:32px!important;height:18px!important;min-width:32px!important;min-height:18px!important}.grid-toolbar>:last-child{white-space:nowrap;flex:none}.map-mobile-tabs{display:none}.map-pane :deep(.detail-grid){grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(min-width:901px) and (max-width:1250px){.map-pane{width:290px}.map-pane-stack{gap:6px}.map-pane-stack.has-use.has-inspection .map-pane{width:calc((100cqw - 110px)/3)}}
-@media(max-width:1100px){.grid-toolbar{top:76px;left:auto;right:14px;transform:none}}
+@media(max-width:1150px){.grid-toolbar{top:76px;left:auto;right:14px;transform:none}}
 @media(max-width:900px){.community-map.panes-open :deep(.layer-dock){display:none}.grid-toolbar{top:126px;left:12px;right:auto;max-width:calc(100% - 24px);z-index:10}.map-search{left:12px;right:12px;width:auto;top:12px}.map-pane-stack{left:12px;right:12px;top:auto;bottom:30px;max-width:none;height:54%;display:flex;flex-direction:column;gap:5px;align-items:stretch}.map-mobile-tabs{display:flex;align-items:center;gap:3px;pointer-events:auto;padding:3px 5px;flex:none}.map-mobile-tabs button{padding:8px 9px;font-size:13px}.map-mobile-tabs button.active{color:var(--brand-700);background:var(--brand-50);border-radius:8px}.map-mobile-tabs :last-child{margin-left:auto}.map-pane{display:none;width:100%;max-height:none;flex:1;min-height:0}.map-pane.mobile-active{display:flex}.map-pane header{padding:9px 12px}.map-pane header h2{font-size:15px}.pane-scroll{padding:12px}.map-save{left:12px;right:12px;transform:none;max-width:none;bottom:34px}.map-error{left:12px;right:12px;top:125px}.map-hint{left:12px;right:100px;bottom:36px;line-height:18px}.map-pane-stack.has-inspection~:deep(.layer-switch){bottom:34px}}
 </style>
