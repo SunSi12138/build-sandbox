@@ -1,21 +1,57 @@
 <script setup lang="ts">
 import type { ListenUpdateResponse, SystemInfoResponse } from '~/types/api'
 import { errorMessage } from '~/utils/format'
+import qrcode from 'qrcode-generator'
+
 const toast = useToast()
 const info = ref<SystemInfoResponse | null>(null), open = ref(false), selected = ref<string[]>([])
 const loading = ref(false), applying = ref(false), error = ref(''), showOther = ref(false), warningOpen = ref(false)
 const newAddresses = ref<string[]>([])
+const qrOpen = ref(false), qrAddress = ref('')
+function isLanAddress(address: string) {
+  try {
+    const url = new URL(address)
+    const host = url.hostname.toLowerCase()
+    return url.protocol === 'http:' &&
+      /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) &&
+      host !== '0.0.0.0' && !host.startsWith('127.')
+  } catch { return false }
+}
+function showQr(address: string) {
+  if (!addresses.value.includes(address) || applying.value) return
+  open.value = false
+  qrAddress.value = address
+  qrOpen.value = true
+}
+const qrCode = computed(() => {
+  if (!isLanAddress(qrAddress.value)) return null
+  // Bundled QR encoding runs entirely offline; no remote image API.
+  const qr = qrcode(0, 'M')
+  qr.addData(qrAddress.value)
+  qr.make()
+  const count = qr.getModuleCount()
+  const modules: { x: number; y: number }[] = []
+  for (let y = 0; y < count; y++)
+    for (let x = 0; x < count; x++)
+      if (qr.isDark(y, x)) modules.push({ x: x + 4, y: y + 4 })
+  return { size: count + 8, modules }
+})
 let disposed = false
 const localOnly = computed(() => !info.value?.listen.some(value => value !== '127.0.0.1' && value !== '::1'))
 const addresses = computed(() => {
-  const values = (newAddresses.value.length ? newAddresses.value : info.value?.addresses ?? []).filter(url => !url.includes('localhost') && !url.includes('127.0.0.1') && !url.includes('[::1]'))
+  const values = (newAddresses.value.length ? newAddresses.value : info.value?.addresses ?? []).filter(isLanAddress)
   function score(url:string){const ip=new URL(url).hostname;const parts=ip.split('.').map(Number);const privateAddress=parts[0]===10||(parts[0]===192&&parts[1]===168)||(parts[0]===172&&parts[1]!>=16&&parts[1]!<=31);const adapter=info.value?.interfaces.find(x=>x.address===ip);return (privateAddress?0:10)+(/Default Switch|WSL|Docker|VMware|VirtualBox|Clash|Tailscale|TUN|VPN/i.test(adapter?.name??'')?5:0)}
   return [...values].sort((a,b)=>score(a)-score(b))
 })
 const changed = computed(() => selected.value.slice().sort().join(',') !== info.value?.listen.slice().sort().join(','))
 async function load() {
   loading.value = true; error.value = ''
-  try { info.value = await $fetch<SystemInfoResponse>('/api/system'); selected.value = [...info.value.listen] }
+  try {
+    const current = await $fetch<SystemInfoResponse>('/api/system')
+    info.value = current
+    if (!current.switching) newAddresses.value = []
+    selected.value = [...current.listen]
+  }
   catch (value) { error.value = errorMessage(value) }
   finally { loading.value = false }
 }
@@ -40,7 +76,7 @@ async function apply() {
       try {
         await $fetch('/api/health', { retry: 0, timeout: 800 })
         const current = await $fetch<SystemInfoResponse>('/api/system', { retry: 0, timeout: 800 })
-        if (current.lastError) { info.value = current; error.value = current.lastError; return }
+        if (current.lastError) { info.value = current; newAddresses.value = []; selected.value = [...current.listen]; error.value = current.lastError; return }
         if (!current.switching && current.listen.slice().sort().join(',') === response.listen.slice().sort().join(',')) {
           info.value = current; selected.value = [...current.listen]; newAddresses.value = []; toast.add({ title: '已应用', color: 'success', duration: 2000 }); return
         }
@@ -85,10 +121,25 @@ onBeforeUnmount(() => { disposed = true })
         </details>
       </template>
       <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
-      <h3 v-if="addresses.length" class="border-t border-[var(--divider)] pt-2 text-sm">手机浏览器打开以下地址</h3>
-      <div v-if="addresses[0]" class="flex items-center gap-1"><a :href="addresses[0]" class="min-w-0 flex-1 break-all text-sm text-primary">{{ addresses[0] }}</a><UButton label="复制" color="neutral" variant="ghost" @click="copy(addresses[0])" /></div>
-      <details v-if="addresses.length>1"><summary class="text-sm text-muted cursor-pointer py-2">打不开？查看其他地址</summary><div v-for="address in addresses.slice(1)" :key="address" class="flex items-center gap-1"><a :href="address" class="min-w-0 flex-1 break-all text-sm text-primary">{{address}}</a><UButton label="复制" color="neutral" variant="ghost" @click="copy(address)" /></div></details>
+      <h3 v-if="addresses.length" class="border-t border-[var(--divider)] pt-2 text-sm">手机扫码或在浏览器打开</h3>
+      <ListenAddress v-if="addresses[0]" :address="addresses[0]" :busy="applying || loading" @qr="showQr" @copy="copy" />
+      <details v-if="addresses.length > 1">
+        <summary class="text-sm text-muted cursor-pointer py-2">打不开？查看其他地址</summary>
+        <ListenAddress v-for="address in addresses.slice(1)" :key="address" :address="address" :busy="applying || loading" @qr="showQr" @copy="copy" />
+      </details>
     </div></template>
   </UPopover>
+  <UModal v-model:open="qrOpen" title="扫码访问" :ui="{ content: 'max-w-[360px]' }">
+    <template #body>
+      <div class="flex flex-col items-center gap-3 text-center" data-testid="listen-qr-dialog">
+        <svg v-if="qrCode" class="block w-[240px] h-[240px] max-w-full" :viewBox="`0 0 ${qrCode.size} ${qrCode.size}`" role="img" :aria-label="`扫码打开 ${qrAddress}`" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">
+          <rect :width="qrCode.size" :height="qrCode.size" fill="white" />
+          <rect v-for="cell in qrCode.modules" :key="`${cell.y}-${cell.x}`" :x="cell.x" :y="cell.y" width="1" height="1" fill="black" />
+        </svg>
+        <a :href="qrAddress" class="break-all text-sm text-primary">{{ qrAddress }}</a>
+        <p class="text-xs text-muted">手机与电脑连接同一局域网后扫码访问</p>
+      </div>
+    </template>
+  </UModal>
   <UModal v-model:open="warningOpen" title="应用监听设置？" description="本机的 localhost 将无法访问"><template #footer><UButton label="取消" color="neutral" variant="outline" @click="warningOpen = false" /><UButton label="应用" @click="apply" /></template></UModal>
 </template>

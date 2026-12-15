@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { chromium } from 'playwright'
+import qrcode from 'qrcode-generator'
 
 const base = new URL(process.env.BASE_URL || process.env.COMMUNITY_TEST_URL || 'http://127.0.0.1:5199')
 const output = path.resolve(process.env.COMMUNITY_TEST_OUTPUT || '../work/checks')
@@ -140,6 +141,51 @@ async function batch(label, mode, notes) {
 }
 
 try {
+  console.log('Checking offline QR codes on both address menus')
+  const trigger = page.getByTestId('listen-trigger')
+  const qrButtons = page.getByTestId('listen-qr-button')
+  await navigate('/')
+  await trigger.click()
+  await button('开启手机访问').waitFor()
+  assert.equal(await qrButtons.count(), 0, 'Loopback-only mode must not display a QR code')
+  await page.keyboard.press('Escape')
+  await button('开启手机访问').waitFor({ state: 'hidden' })
+
+  // Supply two test adapters without binding a public interface on the runner.
+  const systemInfo = await api('/api/system')
+  const primary = 'http://192.168.2.3:5927', secondary = 'http://10.1.1.2:5927'
+  const fixtures = { ...systemInfo, port: 5927, localUrl: 'http://localhost:5927', listen: ['0.0.0.0'],
+    addresses: ['http://localhost:5927', 'http://127.0.0.1:5927', 'http://0.0.0.0:5927', primary, secondary],
+    interfaces: [{ name: 'Wi-Fi', address: '192.168.2.3', other: false }, { name: 'LAN', address: '10.1.1.2', other: false }] }
+  await page.route('**/api/system', route => route.fulfill({ json: fixtures }))
+  for (const [screenPath, address] of [['/', primary], ['/settings?tab=access', secondary]]) {
+    await navigate(screenPath)
+    await trigger.click()
+    await button('关闭手机访问').waitFor()
+    assert.equal(await qrButtons.count(), 2)
+    if (address === secondary) await page.getByText('打不开？查看其他地址', { exact: true }).click()
+    await button(`显示 ${address} 的二维码`).click()
+    const dialog = page.getByTestId('listen-qr-dialog')
+    await dialog.waitFor()
+    assert.equal(await dialog.locator('a').textContent(), address)
+    const code = qrcode(0, 'M')
+    code.addData(address)
+    code.make()
+    const size = code.getModuleCount()
+    const svg = dialog.getByRole('img', { name: '扫码打开 ' + address, exact: true })
+    assert.equal(await svg.getAttribute('viewBox'), `0 0 ${size + 8} ${size + 8}`)
+    const actual = await svg.locator('rect[fill="black"]').evaluateAll(rects =>
+      rects.map(rect => [Number(rect.getAttribute('x')), Number(rect.getAttribute('y'))]))
+    const expected = []
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (code.isDark(y, x)) expected.push([x + 4, y + 4])
+    assert.deepEqual(actual, expected)
+    if (address === primary) await dialog.screenshot({ path: path.join(output, 'lan-qr.png') })
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  await page.unroute('**/api/system')
+  await navigate('/')
+  await page.reload()
   console.log('Checking the desktop map and place details')
   await navigate('/map')
   await page.getByTestId('map-workspace').waitFor()
@@ -246,7 +292,7 @@ try {
   assert.deepEqual(errors, [], 'Browser page errors')
   assert.deepEqual(external, [], 'The browser attempted to reach external services')
   const result = { api: 'passed', word: true, excel: true, compressedPhoto: true, sharedDraft: true, statistics: true,
-    selectedExport: true, tags: true, mobile: true, externalRequests: external, pageErrors: errors, placeId: place.id, inspectionId: id }
+    selectedExport: true, offlineAddressQr: true, tags: true, mobile: true, externalRequests: external, pageErrors: errors, placeId: place.id, inspectionId: id }
   await fs.writeFile(path.join(output, 'result.json'), JSON.stringify(result, null, 2))
   console.log(JSON.stringify(result))
 } catch (error) {
