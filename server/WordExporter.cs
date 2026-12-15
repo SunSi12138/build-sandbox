@@ -124,11 +124,22 @@ public static class WordExporter
             var issueNumber = Array.FindIndex(detail.Issues, issue => issue.Id == item.Issue.Id) + 1;
             document.Paragraph(issueNumber > 0 ? $"问题 {issueNumber}" : "问题办理记录", "Heading2");
             if (issueNumber == 0) document.Paragraph(item.Issue.Description);
+            var sites = photos.Where(x => x.Photo.Phase == "site" && !operationIds.Contains(x.Photo.Id) &&
+                (x.Photo.IssueId == item.Issue.Id || x.Photo.InspectionId == item.Issue.InspectionId)).ToArray();
+            var feedbackRound = 0;
+            var reviewRound = 0;
             foreach (var action in item.Actions)
             {
                 document.Paragraph($"{action.Date}　{ActionName(action.Kind)}：{action.Notes}");
                 var ids = action.Photos.Select(x => x.Id).ToHashSet();
-                document.Gallery(photos.Where(x => ids.Contains(x.Photo.Id)).Select(x => (x, ActionName(action.Kind) + " · " + action.Date)).ToArray());
+                var selected = photos.Where(x => ids.Contains(x.Photo.Id)).ToArray();
+                if (action.Kind is "feedback" or "review")
+                {
+                    var round = action.Kind == "feedback" ? ++feedbackRound : ++reviewRound;
+                    WriteRoundPhotos(document, sites, selected, RoundHeading(action, round),
+                        PhotoContext(item.Issue, issueNumber), includeUnpairedSites: false);
+                }
+                else document.Gallery(selected.Select(x => (x, ActionName(action.Kind) + " · " + action.Date)).ToArray());
             }
         }
     }
@@ -221,7 +232,7 @@ public static class WordExporter
                 values.Add(["办理过程", string.Join("\n", actions.Select(action => $"{action.Date}　{ActionName(action.Kind)}：{action.Notes}"))]);
             var context = PhotoContext(issue, index + 1);
             document.Table(null, values, [20, 80], labelColumn: true, context: context);
-            WriteIssuePhotoTables(document, photos.Where(photo => photo.Photo.IssueId == issue.Id).ToArray(), context, actions);
+            WriteIssuePhotoTables(document, photos.Where(photo => photo.Photo.IssueId == issue.Id).ToArray(), sharedSite, context, actions);
         }
         var reviewed = detail.Issues.Select(issue => issue.ReviewDate ?? issue.ClosedDate ?? "").Order(StringComparer.Ordinal).Last();
         WriteSignature(document, settings, reviewed);
@@ -288,7 +299,7 @@ public static class WordExporter
         {
             var shared = SortPhotos(ledger.Photos.Where(photo => photo.Photo.InspectionId == issue.InspectionId
                 && photo.Photo.IssueId is null && photo.Photo.Phase == "site"));
-            var own = SortPhotos(ledger.Photos.Where(photo => photo.Photo.IssueId == issue.Id));
+            var own = ledger.Photos.Where(photo => photo.Photo.IssueId == issue.Id).ToArray();
             var showShared = shared.Length > 0 && printedShared.Add(issue.InspectionId);
             if (!showShared && own.Length == 0) continue;
             if (!appendixStarted)
@@ -302,7 +313,7 @@ public static class WordExporter
             if (own.Length > 0)
             {
                 var actions = ledger.History?.FirstOrDefault(history => history.IssueId == issue.Id)?.Actions ?? [];
-                WriteIssuePhotoTables(document, own, PhotoContext(issue, index + 1), actions);
+                WriteIssuePhotoTables(document, own, shared, PhotoContext(issue, index + 1), actions);
             }
         }
     }
@@ -448,16 +459,35 @@ public static class WordExporter
 
     private static WordPhoto[] SortPhotos(IEnumerable<WordPhoto> photos) => photos.OrderBy(photo => photo.Photo.UploadedAt, StringComparer.Ordinal)
         .ThenBy(photo => photo.Photo.Id, StringComparer.Ordinal).ToArray();
-    private static WordPhoto[] IssuePhotos(WordPhoto[] photos, IssueDto issue) => SortPhotos(photos.Where(photo => photo.Photo.IssueId == issue.Id ||
-        (photo.Photo.InspectionId == issue.InspectionId && photo.Photo.Phase == "site")));
     private static string PhotoContext(IssueDto issue, int number) =>
         issue.PointName + " · " + issue.InspectionDate + " · 问题 " + Number(number);
 
-    private static void WriteIssuePhotoTables(Document document, WordPhoto[] photos, string context, IssueActionDto[] actions)
+    private static string RoundHeading(IssueActionDto action, int round) => action.Kind == "feedback"
+        ? $"整改后 · 第 {Number(round)} 次反馈 · {action.Date}"
+        : $"复查 · 第 {Number(round)} 次复查 · {action.Date}";
+
+    private static void WriteRoundPhotos(Document document, WordPhoto[] sites, WordPhoto[] selected, string heading,
+        string context, bool includeUnpairedSites)
+    {
+        var siteIds = sites.Select(x => x.Photo.Id).ToHashSet(StringComparer.Ordinal);
+        var paired = selected.Where(x => x.Photo.SitePhotoId is { } id && siteIds.Contains(id))
+            .ToDictionary(x => x.Photo.SitePhotoId!, StringComparer.Ordinal);
+        // Shared originals are already printed once per inspection. Repeat them
+        // only where a result explicitly refers to them.
+        var left = sites.Where(x => paired.ContainsKey(x.Photo.Id) || (includeUnpairedSites && x.Photo.IssueId is not null)).ToArray();
+        if (paired.Count > 0)
+            document.Comparison(left, left.Select(x => paired.GetValueOrDefault(x.Photo.Id)).ToArray(), "整改前", heading, context);
+        else document.Gallery(left.Select(x => (x, "")).ToArray(), context + "\n整改前 · 现场");
+        var extras = selected.Where(x => x.Photo.SitePhotoId is not { } id || !siteIds.Contains(id));
+        document.Gallery(extras.Select(x => (x, "")).ToArray(), context + "\n" + heading + " · 补充照片");
+    }
+
+    private static void WriteIssuePhotoTables(Document document, WordPhoto[] photos, WordPhoto[] shared, string context, IssueActionDto[] actions)
     {
         var operations = actions.Where(x => x.Kind is "progress" or "transfer" or "extend" or "assign").ToArray();
         var operationPhotoIds = operations.SelectMany(x => x.Photos).Select(x => x.Id).ToHashSet();
-        var site = photos.Where(photo => photo.Photo.Phase == "site" && !operationPhotoIds.Contains(photo.Photo.Id)).ToArray();
+        var ownSites = photos.Where(photo => photo.Photo.Phase == "site" && !operationPhotoIds.Contains(photo.Photo.Id)).ToArray();
+        var sites = ownSites.Concat(shared).ToArray();
         foreach (var operation in operations)
         {
             var ids = operation.Photos.Select(x => x.Id).ToHashSet();
@@ -476,16 +506,11 @@ public static class WordExporter
             var phase = feedback ? "after" : "review";
             var selected = photos.Where(photo => photo.Photo.ActionId == action.Id && photo.Photo.Phase == phase).ToArray();
             foreach (var photo in selected) assigned.Add(photo.Photo.Id);
-            var heading = (feedback ? "整改后 · 第 " : "复查 · 第 ") + Number(round) +
-                (feedback ? " 次反馈 · " : " 次复查 · ") + action.Date;
-            if (feedback && !siteShown)
-            {
-                document.Comparison(site, selected, "整改前", heading, context);
-                siteShown = true;
-            }
-            else document.Gallery(selected.Select(photo => (photo, "")).ToArray(), context + "\n" + heading);
+            if (selected.Length == 0) continue;
+            WriteRoundPhotos(document, sites, selected, RoundHeading(action, round), context, includeUnpairedSites: !siteShown);
+            siteShown = true;
         }
-        if (!siteShown) document.Gallery(site.Select(photo => (photo, "")).ToArray(), context + "\n整改前 · 现场");
+        if (!siteShown) document.Gallery(ownSites.Select(photo => (photo, "")).ToArray(), context + "\n整改前 · 现场");
         foreach (var phase in new[] { "after", "review" })
         {
             var unassigned = photos.Where(photo => photo.Photo.Phase == phase && !assigned.Contains(photo.Photo.Id)).ToArray();
@@ -856,7 +881,7 @@ public static class WordExporter
             End(); Paragraph("", "TableGap");
         }
 
-        public void Comparison(WordPhoto[] before, WordPhoto[] after, string beforeHeading, string afterHeading, string? context = null)
+        public void Comparison(WordPhoto[] before, WordPhoto?[] after, string beforeHeading, string afterHeading, string? context = null)
         {
             var count = Math.Max(before.Length, after.Length);
             if (count == 0) return;
@@ -870,7 +895,7 @@ public static class WordExporter
                 {
                     CellStart(widths[column]);
                     var photos = column == 0 ? before : after;
-                    if (index < photos.Length) PhotoCell(photos[index], "", widths[column] - 200);
+                    if (index < photos.Length && photos[index] is { } photo) PhotoCell(photo, "", widths[column] - 200);
                     else Paragraph("", "Photo");
                     End();
                 }

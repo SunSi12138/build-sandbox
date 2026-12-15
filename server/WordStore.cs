@@ -12,7 +12,15 @@ public sealed partial class Store
         RequireActive(detail.Inspection.Voided);
         var issues = detail.Issues.Where(x => !x.Voided).ToArray();
         var ids = issues.Select(x => x.Id).ToHashSet();
-        return detail with { Issues = issues, IssueDetails = detail.IssueDetails?.Where(x => ids.Contains(x.Issue.Id)).Select(x => x with { Actions = x.Actions.Concat(ReadWordOperations(x.Issue.Id)).OrderBy(a => a.Date, StringComparer.Ordinal).ToArray() }).ToArray(), Photos = detail.Photos.Where(x => x.IssueId is null || ids.Contains(x.IssueId)).ToArray() };
+        return detail with
+        {
+            Issues = issues,
+            IssueDetails = detail.IssueDetails?.Where(x => ids.Contains(x.Issue.Id)).Select(x => x with
+            {
+                Actions = WithWordOperations(x.Issue.Id, x.Actions, x.Photos)
+            }).ToArray(),
+            Photos = detail.Photos.Where(x => x.IssueId is null || ids.Contains(x.IssueId)).ToArray()
+        };
     }
     public WordDownload ExportInspectionWord(string id, bool notice)
     {
@@ -26,7 +34,7 @@ public sealed partial class Store
                 if (string.IsNullOrWhiteSpace(settings.StreetName)) throw new ApiException(400, "请先填写街道全称");
                 if (string.IsNullOrWhiteSpace(settings.IssuingUnit)) settings = settings with { IssuingUnit = settings.StreetName };
             }
-            var photos = ResolveWordPhotos(notice ? detail.Photos.Where(photo => photo.Phase == "site") : detail.Photos);
+            var photos = ResolveWordPhotos(notice ? detail.Photos.Where(photo => photo.Phase == "site" && !photo.IsOperation) : detail.Photos);
             var fileName = WordExporter.FileName(notice ? "整改通知单" : "排查记录单", detail.Inspection.PointName, detail.Inspection.Date);
             return WriteWordTemporary(fileName, destination =>
             {
@@ -57,7 +65,7 @@ public sealed partial class Store
                 photos = ResolveWordPhotos(gathered);
             }
             var name = community?.Name ?? "全部社区";
-            var history = ReadWordIssueHistory(issues);
+            var history = ReadWordIssueHistory(issues, photos);
             var ledger = new WordLedger(from, to, name, issues, photos, includePhotos, history, Today, selectedPoints.Length == 0 ? null : string.Join("、", selectedPoints.Select(p => p.Name)));
             var settings = GetSettings();
             return WriteWordTemporary(WordExporter.FileName("整改台账", name, to), destination => WordExporter.WriteLedger(destination, ledger, settings));
@@ -126,8 +134,9 @@ public sealed partial class Store
         }
     }
 
-    private WordIssueHistory[] ReadWordIssueHistory(IssueDto[] issues)
+    private WordIssueHistory[] ReadWordIssueHistory(IssueDto[] issues, WordPhoto[] photos)
     {
+        var byIssue = photos.Select(x => x.Photo).ToLookup(x => x.IssueId);
         var history = new List<WordIssueHistory>(issues.Length);
         foreach (var issue in issues)
         {
@@ -137,14 +146,14 @@ public sealed partial class Store
             // The ledger's photo collection already contains historical action photos.
             // Keep the text history even when the caller does not request photos.
             while (reader.Read()) actions.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), []));
-            history.Add(new(issue.Id, actions.Concat(ReadWordOperations(issue.Id)).OrderBy(x => x.Date, StringComparer.Ordinal).ToArray()));
+            history.Add(new(issue.Id, WithWordOperations(issue.Id, actions, byIssue[issue.Id])));
         }
         return history.ToArray();
     }
 
-    private IssueActionDto[] ReadWordOperations(string issueId)
+    private IssueActionDto[] WithWordOperations(string issueId, IEnumerable<IssueActionDto> actions, IEnumerable<PhotoDto> photos)
     {
-        var result = new List<IssueActionDto>();
+        var operations = new List<IssueActionDto>();
         foreach (var item in CommunityHistory(issueId))
         {
             if (item.After.Length == 0) continue;
@@ -156,8 +165,19 @@ public sealed partial class Store
             if (kind == "transfer") text += "；接收单位：" + JsonText(data, "responsibleUnit");
             if (JsonText(data, "follower").Length > 0) text += "；跟进人员：" + JsonText(data, "follower");
             var photoIds = data.TryGetProperty("photoIds", out var ids) && ids.ValueKind == System.Text.Json.JsonValueKind.Array ? ids.EnumerateArray().Select(x => x.GetString()).ToHashSet() : [];
-            result.Add(new(item.Id, kind, JsonText(data, "date"), text, ReadPhotos(issueId: issueId).Where(x => photoIds.Contains(x.Id)).ToArray()));
+            operations.Add(new(item.Id, kind, JsonText(data, "date"), text, photos.Where(x => photoIds.Contains(x.Id)).ToArray()));
         }
+        // Backdated feedback must stay in its recorded round, even if an earlier
+        // date was entered after a return. Only the separate operation log is sorted.
+        var pending = new Queue<IssueActionDto>(operations.OrderBy(x => x.Date, StringComparer.Ordinal));
+        var result = new List<IssueActionDto>();
+        foreach (var action in actions)
+        {
+            while (pending.TryPeek(out var operation) && string.CompareOrdinal(operation.Date, action.Date) < 0)
+                result.Add(pending.Dequeue());
+            result.Add(action);
+        }
+        result.AddRange(pending);
         return [.. result];
     }
 
