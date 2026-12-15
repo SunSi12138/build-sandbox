@@ -44,7 +44,7 @@ public sealed class CurrentSchemaTests
             source.CreatePoint(store);
             archive = store.CreateBackupZip();
         }
-        // The SQLite file advertises schema 7, but a required map column is gone.
+        // The SQLite file advertises the current schema, but a required map column is gone.
         V2Environment.Execute(Path.Combine(source.Data, "app.db"), "ALTER TABLE map_layers DROP COLUMN style_json;");
         var beforeStartup = Fingerprint(source.Root);
         var startupError = Assert.Throws<ApiException>(() => source.Open());
@@ -76,6 +76,7 @@ public sealed class CurrentSchemaTests
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(4)]
+    [InlineData(7)]
     [InlineData(0)]
     public void NoncurrentOrUnversionedPopulatedDatabaseIsRefusedWithoutChanges(int version)
     {

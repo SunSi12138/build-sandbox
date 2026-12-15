@@ -10,8 +10,8 @@ public sealed partial class Store : IDisposable
     private bool _dailySnapshotsEnabled;
     private SqliteConnection _db = null!;
     private bool _disposed;
-    public const int SchemaVersion = 7;
-    public const int DatabaseApplicationId = 1397048143;
+    public const int SchemaVersion = 8;
+    public const int DatabaseApplicationId = 1128745299;
     public string RootDir { get; }
     public string DataDir { get; }
     public string PhotosDir { get; }
@@ -128,6 +128,7 @@ public sealed partial class Store : IDisposable
                     phase TEXT NOT NULL CHECK(phase IN ('site','after','review','point','before','process')),
                     relative_path TEXT NOT NULL UNIQUE, width INTEGER NOT NULL CHECK(width>0), height INTEGER NOT NULL CHECK(height>0),
                     uploaded_at TEXT NOT NULL, has_thumb INTEGER NOT NULL DEFAULT 0 CHECK(has_thumb IN (0,1)),
+                    site_photo_id TEXT REFERENCES photos(id) ON DELETE SET NULL,
                     CHECK((inspection_id IS NOT NULL)+(issue_id IS NOT NULL)+(point_id IS NOT NULL)+(campaign_id IS NOT NULL) <= 1),
                     CHECK(action_id IS NULL OR issue_id IS NOT NULL),
                     CHECK(inspection_id IS NULL OR phase='site'),
@@ -141,6 +142,7 @@ public sealed partial class Store : IDisposable
             CREATE INDEX ix_issues_status_deadline ON issues(status,deadline);
             CREATE INDEX ix_issues_inspection ON issues(inspection_id);
             CREATE INDEX ix_actions_issue ON issue_actions(issue_id);
+            CREATE UNIQUE INDEX ix_photos_pair ON photos(action_id,site_photo_id) WHERE site_photo_id IS NOT NULL;
             CREATE INDEX ix_photos_inspection ON photos(inspection_id);
             CREATE INDEX ix_photos_issue ON photos(issue_id);
             CREATE INDEX ix_photos_unattached ON photos(uploaded_at) WHERE inspection_id IS NULL AND issue_id IS NULL AND point_id IS NULL AND campaign_id IS NULL;
@@ -149,8 +151,8 @@ public sealed partial class Store : IDisposable
             CREATE INDEX ix_campaigns_date ON campaigns(campaign_date,community_id,type_id);
             CREATE INDEX ix_campaigns_point_date ON campaigns(point_id,campaign_date);
             CREATE INDEX ix_points_temporary ON points(temporary,disabled);
-            PRAGMA application_id=1397048143;
-            PRAGMA user_version=7;
+            PRAGMA application_id=1128745299;
+            PRAGMA user_version=8;
             """, transaction)) create.ExecuteNonQuery();
         using (var settings = Command("INSERT INTO settings(id,street_name,issuing_unit,default_inspector,notice_template,jpeg_quality) VALUES(1,$street,$unit,$inspector,$template,$quality);", transaction,
             ("$street", ""), ("$unit", ""), ("$inspector", ""),

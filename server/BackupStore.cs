@@ -110,7 +110,7 @@ public sealed partial class Store
                 archive.CreateEntryFromFile(database, "app.db", CompressionLevel.Fastest);
                 var manifest = archive.CreateEntry("manifest.json");
                 using (var output = manifest.Open())
-                    JsonSerializer.Serialize(output, new BackupManifest(1, SchemaVersion, DateTime.Now.ToString("O", CultureInfo.InvariantCulture), "StreetEcoTool"), BackupJsonContext.Default.BackupManifest);
+                    JsonSerializer.Serialize(output, new BackupManifest(1, SchemaVersion, DateTime.Now.ToString("O", CultureInfo.InvariantCulture), "CommunityGIS"), BackupJsonContext.Default.BackupManifest);
                 using var photoCommand = Command("SELECT id,relative_path,has_thumb FROM photos ORDER BY relative_path;");
                 using var photoRows = photoCommand.ExecuteReader();
                 while (photoRows.Read())
@@ -308,7 +308,7 @@ public sealed partial class Store
         {
             using var file = File.OpenRead(manifestPath);
             var manifest = JsonSerializer.Deserialize(file, BackupJsonContext.Default.BackupManifest);
-            if (manifest is null || manifest.Application != "StreetEcoTool" || manifest.FormatVersion != 1 || manifest.SchemaVersion != version)
+            if (manifest is null || manifest.Application != "CommunityGIS" || manifest.FormatVersion != 1 || manifest.SchemaVersion != version)
                 throw new InvalidDataException("备份清单不受支持或与数据库版本不一致。");
             createdAt = manifest.CreatedAt;
         }
@@ -338,7 +338,7 @@ public sealed partial class Store
         "SELECT id,name,folder,scheme,enabled,is_default,opacity,min_zoom,max_zoom,sort_order,url_template,api_key,subdomains,update_cache,annotation,map_key,cache_version,tile_type,style_json FROM map_layers LIMIT 0;",
         "SELECT id,inspection_id,description,requirement,deadline,responsible_unit,status,feedback_date,feedback_notes,review_date,review_conclusion,closed_date,voided,void_reason FROM issues LIMIT 0;",
         "SELECT id,issue_id,kind,action_date,notes FROM issue_actions LIMIT 0;",
-        "SELECT id,inspection_id,issue_id,action_id,point_id,campaign_id,phase,relative_path,width,height,uploaded_at,has_thumb FROM photos LIMIT 0;",
+        "SELECT id,inspection_id,issue_id,action_id,point_id,campaign_id,phase,relative_path,width,height,uploaded_at,has_thumb,site_photo_id FROM photos LIMIT 0;",
         "SELECT id,name,fields FROM campaign_types LIMIT 0;",
         "SELECT id,name,point_id,point_name,type_id,type_name,community_id,community_name,location,campaign_date,end_date,organizer,participants,participant_count,vehicle_count,garbage_tons,area_sqm,content,outcome,notes,extra_values,field_snapshot FROM campaigns LIMIT 0;"
     ];
