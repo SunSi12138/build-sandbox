@@ -58,7 +58,14 @@ async function sendBack() {
 }
 function markPending(issue: IssueDto) {
   const line = issue.inspectionDate + ' 排查问题仍未处理：' + issue.description
-  if (!notes.value.split('\n').includes(line)) notes.value = [notes.value, line].filter(Boolean).join('\n')
+  if (!('\n' + notes.value + '\n').includes('\n' + line + '\n')) {
+    const next = [notes.value, line].filter(Boolean).join('\n')
+    if (next.length > 8000) {
+      toast.add({ title: '本次备注将超过 8000 字，请先精简备注', color: 'warning' })
+      return
+    }
+    notes.value = next
+  }
   toast.add({ title: '已记入本次排查备注，原问题保持待整改' })
 }
 </script>
