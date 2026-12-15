@@ -74,6 +74,60 @@ watch([open, () => props.point?.id], async ([isOpen]) => {
     if (version === openingVersion) { loading.value = false; initialSnapshot.value = snapshot() }
   }
 })
+interface NearbyPlaceMatch {
+  id: string
+  name: string
+  address: string
+  communityName: string
+  disabled: boolean
+  temporary: boolean
+  sameName: boolean
+  sameAddress: boolean
+  distanceMeters: number | null
+}
+interface NearbyPlacesResult { total: number; items: NearbyPlaceMatch[] }
+
+const router = useRouter()
+const nearby = ref<NearbyPlacesResult | null>(null)
+const nearbyFailed = ref(false)
+const retryNearby = ref(0)
+const nearbyQuery = computed(() => {
+  if (!open.value || loading.value || saving.value) return null
+  const name = state.name.trim()
+  const address = state.address.trim()
+  const { longitude, latitude } = parseCoordinates(mapShape.value?.coordinates[0]?.join(',') ?? state.coordinates)
+  if (!name && !address && longitude === null) return null
+  return { name, address, longitude, latitude, excludeId: props.point?.id }
+})
+watch([nearbyQuery, retryNearby], ([body], _previous, onCleanup) => {
+  nearby.value = null
+  nearbyFailed.value = false
+  if (!body) return
+  const controller = new AbortController()
+  const timer = setTimeout(async () => {
+    try {
+      const result = await $fetch<NearbyPlacesResult>('/api/points/nearby', {
+        method: 'POST', body, retry: 0, signal: controller.signal,
+      })
+      if (!controller.signal.aborted) nearby.value = result
+    } catch {
+      if (!controller.signal.aborted) nearbyFailed.value = true
+    }
+  }, 350)
+  onCleanup(() => {
+    clearTimeout(timer)
+    controller.abort()
+  })
+})
+function matchReasons(match: NearbyPlaceMatch) {
+  return [
+    match.sameName && '同名',
+    match.sameAddress && '同地址',
+    match.distanceMeters != null && (match.distanceMeters === 0 ? '位置重合' : `相距约 ${match.distanceMeters} 米`),
+    match.temporary && '临时场所',
+    match.disabled && '已停用',
+  ].filter(Boolean).join(' · ')
+}
 function validate(value: PointState): FormError[] {
   const errors: FormError[] = []
   if (!value.name.trim()) errors.push({ name: 'name', message: '请填写场所名称' })
@@ -109,6 +163,25 @@ onBeforeUnmount(() => { overlayForm.value = false })
          <UFormField label="地图颜色" class="field-full"><MapColorPicker v-model="state.color" :disabled="saving || loading" /></UFormField>
         <UFormField label="详细地址" name="address" required class="field-full"><UInput v-model="state.address" maxlength="1000" class="w-full" /></UFormField>
         <UFormField label="地图位置" name="coordinates" class="field-full"><LocationPicker v-model="mapShape" :disabled="saving" @picked="shape => {state.coordinates=shape.coordinates[0]!.join(',')}" /></UFormField>
+        <div v-if="nearby?.total" class="field-full space-y-2 rounded-md border border-warning/40 bg-warning/5 p-3 text-sm" role="status" data-testid="nearby-places">
+          <p class="font-medium">发现 {{ nearby.total }} 个可能重复的场所</p>
+          <p class="text-xs text-muted">点击在新标签页查看档案。确认是不同场所后，可继续保存。</p>
+          <ul class="space-y-2">
+            <li v-for="item in nearby.items" :key="item.id">
+              <a :href="router.resolve('/points/' + encodeURIComponent(item.id)).href" target="_blank" rel="noopener noreferrer"
+                class="block break-words rounded-sm hover:bg-warning/10 focus-visible:outline-2">
+                <span class="font-medium text-primary underline">{{ item.name }}</span>
+                <span class="ml-2 text-xs">{{ matchReasons(item) }}</span>
+                <span class="block text-xs text-muted">{{ item.communityName }} · {{ item.address }}</span>
+              </a>
+            </li>
+          </ul>
+          <p v-if="nearby.total > nearby.items.length" class="text-xs text-muted">已列出最相关的 {{ nearby.items.length }} 个场所</p>
+        </div>
+        <div v-else-if="nearbyFailed" class="field-full text-xs text-muted" role="status">
+          暂时无法检查重复场所，仍可保存。
+          <UButton type="button" variant="link" size="xs" label="重试" @click="retryNearby++" />
+        </div>
         <UFormField label="联系人" name="contact"><NameTagsInput :disabled="loading || saving" v-model="state.contact" maxlength="100" class="w-full" /></UFormField>
         <UFormField label="电话" name="phone"><UInput v-model="state.phone" type="tel" maxlength="100" class="w-full" /></UFormField>
         <details class="field-full" :open="state.frequency!=='irregular'"><summary class="cursor-pointer text-sm text-muted">整体巡查周期</summary><UFormField label="周期" name="frequency" class="mt-3"><USelect v-model="state.frequency" :items="frequencyOptions" :disabled="point?.temporary" class="w-full" /></UFormField></details>
