@@ -102,7 +102,7 @@ public sealed partial class Store
     private static (string Name, object? Value)[] TagParameters(string[]? ids) => RelationIds(ids, "筛选标签").Select((id, i) => ($"$tag{i}", (object?)id)).ToArray();
     private MatterLinkDto[] ReadMatterLinks(string kind, string id, SqliteTransaction? tx = null)
     {
-        if (kind is not ("inspection" or "issue" or "activity")) throw new ApiException(400, "事项关联类型无效。");
+        if (kind is not ("point" or "inspection" or "issue" or "activity")) throw new ApiException(400, "事项关联类型无效。");
         using var command = Command($"SELECT m.id,m.title,m.status FROM matters m JOIN {kind}_matters r ON r.matter_id=m.id WHERE r.{kind}_id=$id ORDER BY m.received_date,m.rowid;", tx, ("$id", id));
         using var reader = command.ExecuteReader(); var result = new List<MatterLinkDto>();
         while (reader.Read()) result.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2)));
@@ -136,30 +136,36 @@ public sealed partial class Store
     private void ReplacePointMatters(string pointId, string[]? matterIds, SqliteTransaction tx)
     {
         if (matterIds is null) return;
-        if (matterIds.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 100) ||
-            matterIds.Distinct(StringComparer.Ordinal).Count() != matterIds.Length)
-            throw new ApiException(400, "关联事项不能包含空编号或重复项。");
-        foreach (var matterId in matterIds)
+        var ids = RelationIds(matterIds, "关联事项", 1000);
+        var current = ReadMatterLinks("point", pointId, tx).Select(m => m.Id).ToArray();
+        foreach (var id in current.Except(ids))
         {
-            using var query = Command("SELECT point_id FROM matters WHERE id=$id;", tx, ("$id", matterId));
-            var owner = query.ExecuteScalar();
-            if (owner is null) throw new ApiException(404, "事项不存在。");
-            if (owner is string existingPointId && existingPointId != pointId)
-                throw new ApiException(409, "事项已关联其他点位，请先解除原关联。");
+            using var remove = Command("DELETE FROM point_matters WHERE point_id=$p AND matter_id=$m;", tx, ("$p", pointId), ("$m", id));
+            remove.ExecuteNonQuery();
         }
-        var previous = new List<string>();
-        using (var query = Command("SELECT id FROM matters WHERE point_id=$point;", tx, ("$point", pointId)))
-        using (var rows = query.ExecuteReader())
-            while (rows.Read()) previous.Add(rows.GetString(0));
-        foreach (var matterId in previous.Except(matterIds, StringComparer.Ordinal))
+        foreach (var id in ids.Except(current))
         {
-            using var clear = Command("UPDATE matters SET point_id=NULL WHERE id=$id AND point_id=$point;", tx, ("$id", matterId), ("$point", pointId));
-            clear.ExecuteNonQuery();
-        }
-        foreach (var matterId in matterIds.Except(previous, StringComparer.Ordinal))
-        {
-            using var add = Command("UPDATE matters SET point_id=$point WHERE id=$id AND point_id IS NULL;", tx, ("$id", matterId), ("$point", pointId));
+            RequireOwner("matter", id, tx);
+            using var add = Command("INSERT INTO point_matters(point_id,matter_id) VALUES($p,$m);", tx, ("$p", pointId), ("$m", id));
             add.ExecuteNonQuery();
+        }
+    }
+
+    private void ReplaceLinkedRecords(string kind, string matterId, string[]? values, SqliteTransaction tx)
+    {
+        if (values is null) return;
+        var ids = RelationIds(values, "关联记录", 1000);
+        var current = new List<string>();
+        using (var query = Command($"SELECT {kind}_id FROM {kind}_matters WHERE matter_id=$id;", tx, ("$id", matterId)))
+        using (var rows = query.ExecuteReader())
+            while (rows.Read()) current.Add(rows.GetString(0));
+        foreach (var id in current.Except(ids).Concat(ids.Except(current)))
+        {
+            RequireOwner(kind, id, tx);
+            var others = ReadMatterLinks(kind, id, tx).Select(item => item.Id).Where(value => value != matterId);
+            var next = (ids.Contains(id) ? others.Append(matterId) : others).ToArray();
+            if (kind == "point") ReplacePointMatters(id, next, tx);
+            else ReplaceMatterLinks(kind, id, next, tx);
         }
     }
 
@@ -170,7 +176,13 @@ public sealed partial class Store
             PrepareWrite(); RequireOwner(kind, id);
             using var tx = _db.BeginTransaction();
             ReplaceTags(kind, id, request.TagIds, tx);
-            if (kind == "point") ReplacePointMatters(id, request.MatterIds, tx);
+            if (kind == "matter")
+            {
+                ReplaceLinkedRecords("point", id, request.PointIds, tx);
+                ReplaceLinkedRecords("inspection", id, request.InspectionIds, tx);
+                ReplaceLinkedRecords("activity", id, request.ActivityIds, tx);
+            }
+            else if (kind == "point") ReplacePointMatters(id, request.MatterIds, tx);
             else ReplaceMatterLinks(kind, id, request.MatterIds, tx);
             tx.Commit();
         }

@@ -121,7 +121,7 @@ export interface MatterWriteRequest {
   handler?: string; referenceNumber?: string; contact?: string; phone?: string; tagIds?: string[]
 }
 export interface MatterDto extends MatterWriteRequest {
-  id: string; pointId: string | null; pointName: string; location: string; deadline: string | null; handler: string; referenceNumber: string;
+  id: string; points: { id: string; name: string }[]; pointId: string | null; pointName: string; location: string; deadline: string | null; handler: string; referenceNumber: string;
   contact: string; phone: string; status: MatterStatus; closedDate: string | null; outcome: string; conclusion: string;
   inspectionCount: number; issueCount: number; openIssueCount: number; activityCount: number; overdue: boolean; tags: TagDto[]
 }

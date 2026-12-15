@@ -361,8 +361,8 @@ internal sealed class McpApi
         foreach (var kind in new[] { "point", "inspection", "activity" }) Relations(kind);
         Edit("set_issue_relations", "替换问题的事项关联，空数组解除全部。问题沿用排查标签。", (string id, MatterLinksRequest body) =>
         { _store.SetRelations("issue", id, new RecordRelationsRequest(MatterIds: body.MatterIds)); return new OkDto(); }, Json.MatterLinksRequest, Json.OkDto);
-        Edit("set_matter_relations", "替换事项标签，空数组解除全部。事项的点位关联通过 update_matter 或 set_point_relations 修改。", (string id, TagLinksRequest body) =>
-        { _store.SetRelations("matter", id, new RecordRelationsRequest(TagIds: body.TagIds)); return new OkDto(); }, Json.TagLinksRequest, Json.OkDto);
+        Edit("set_matter_relations", "批量替换事项的标签、点位、排查、活动关联。省略的列表保持不变，空数组解除该类关联。", (string id, RecordRelationsRequest body) =>
+        { _store.SetRelations("matter", id, body); return new OkDto(); }, Json.RecordRelationsRequest, Json.OkDto);
         Create("create_community", "新增社区字典项。", body => _store.SaveCommunity(null, body), Json.CommunityWriteRequest, Json.CommunityDto);
         Edit("update_community", "编辑社区名称与抬头。", (id, body) => _store.SaveCommunity(id, body), Json.CommunityWriteRequest, Json.CommunityDto);
         Delete("delete_community", "删除未引用的社区。", _store.DeleteCommunity);

@@ -15,7 +15,7 @@ public sealed partial class Store
         (SELECT COUNT(*) FROM inspections n WHERE n.point_id=p.id),
         (SELECT COUNT(*) FROM issues x JOIN inspections n ON n.id=x.inspection_id WHERE n.point_id=p.id),
         (SELECT COUNT(*) FROM activities a WHERE a.point_id=p.id),
-        (SELECT COUNT(*) FROM matters m WHERE m.point_id=p.id),
+        (SELECT COUNT(*) FROM point_matters pm WHERE pm.point_id=p.id),
         (SELECT COUNT(*) FROM attachments a WHERE a.point_id=p.id)
         FROM points p JOIN communities c ON c.id=p.community_id JOIN point_types t ON t.id=p.type_id
         """;
@@ -86,7 +86,7 @@ public sealed partial class Store
             var inspections = ReadInspectionList(" WHERE n.point_id=$point ORDER BY n.inspection_date DESC,n.rowid DESC;", [("$point", id)]);
             var issues = ReadIssueList(" WHERE n.point_id=$point AND x.status<>'closed' ORDER BY x.deadline,x.rowid;", Today, [("$point", id)]);
             var activities = ReadActivities("WHERE a.point_id=$point ORDER BY a.activity_date DESC,a.rowid DESC;", [("$point", id)]);
-            return new(point, inspections, issues, ReadPhotos(pointId: id), activities, GetAttachments(id), ReadMatters("WHERE m.point_id=$point;", ("$point", id)).Select(item => new MatterLinkDto(item.Id, item.Title, item.Status)).ToArray());
+            return new(point, inspections, issues, ReadPhotos(pointId: id), activities, GetAttachments(id), ReadMatterLinks("point", id));
         }
     }
 
@@ -240,7 +240,7 @@ public sealed partial class Store
                 using var used = Command("""
                     SELECT (SELECT COUNT(*) FROM inspections WHERE point_id=$id)
                          + (SELECT COUNT(*) FROM activities WHERE point_id=$id)
-                         + (SELECT COUNT(*) FROM matters WHERE point_id=$id)
+                         + (SELECT COUNT(*) FROM point_matters WHERE point_id=$id)
                          + (SELECT COUNT(*) FROM attachments WHERE point_id=$id);
                     """, null, ("$id", id));
                 if (Convert.ToInt32(used.ExecuteScalar()) > 0)

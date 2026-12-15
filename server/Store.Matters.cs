@@ -5,25 +5,34 @@ namespace StreetEcoTool;
 public sealed partial class Store
 {
     private const string MatterSelect = """
-        SELECT m.id,m.title,m.source,m.received_date,m.content,m.point_id,COALESCE(p.name,''),m.location,m.deadline,
+        SELECT m.id,m.title,m.source,m.received_date,m.content,p.id,COALESCE(p.name,''),m.location,m.deadline,
             m.handler,m.reference_number,m.contact,m.phone,m.status,m.closed_date,m.outcome,m.conclusion,
             (SELECT COUNT(*) FROM inspection_matters r WHERE r.matter_id=m.id),
             (SELECT COUNT(*) FROM issue_matters r WHERE r.matter_id=m.id),
             (SELECT COUNT(*) FROM issue_matters r JOIN issues x ON x.id=r.issue_id WHERE r.matter_id=m.id AND x.status<>'closed'),
             (SELECT COUNT(*) FROM activity_matters r WHERE r.matter_id=m.id),
             CASE WHEN m.status<>'closed' AND m.deadline<$today THEN 1 ELSE 0 END
-        FROM matters m LEFT JOIN points p ON p.id=m.point_id
+        FROM matters m LEFT JOIN points p ON p.id=(
+            SELECT point_id FROM point_matters WHERE matter_id=m.id ORDER BY rowid LIMIT 1)
         """;
     private const string MatterWhere = """
         WHERE ($q='' OR m.title LIKE $like OR m.content LIKE $like OR m.reference_number LIKE $like OR m.handler LIKE $like)
-          AND ($status='' OR m.status=$status) AND ($source='' OR m.source=$source) AND ($point='' OR m.point_id=$point)
+          AND ($status='' OR m.status=$status) AND ($source='' OR m.source=$source) AND ($point='' OR EXISTS(SELECT 1 FROM point_matters pm WHERE pm.matter_id=m.id AND pm.point_id=$point))
           AND ($from='' OR m.received_date>=$from) AND ($to='' OR m.received_date<=$to)
           AND ($overdue=0 OR (m.status<>'closed' AND m.deadline<$today))
         """;
     private MatterDto ReadMatter(SqliteDataReader row) => new(row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3), row.GetString(4),
         NullableString(row, 5), row.GetString(6), row.GetString(7), NullableString(row, 8), row.GetString(9), row.GetString(10), row.GetString(11),
         row.GetString(12), row.GetString(13), NullableString(row, 14), row.GetString(15), row.GetString(16), row.GetInt32(17), row.GetInt32(18), row.GetInt32(19), row.GetInt32(20), row.GetInt32(21) != 0)
-        { Tags = ReadTags("matter", row.GetString(0)) };
+        { Tags = ReadTags("matter", row.GetString(0)), Points = ReadMatterPoints(row.GetString(0)) };
+    private PointLinkDto[] ReadMatterPoints(string id)
+    {
+        using var query = Command("SELECT p.id,p.name FROM point_matters r JOIN points p ON p.id=r.point_id WHERE r.matter_id=$id ORDER BY r.rowid;", null, ("$id", id));
+        using var rows = query.ExecuteReader();
+        var links = new List<PointLinkDto>();
+        while (rows.Read()) links.Add(new(rows.GetString(0), rows.GetString(1)));
+        return links.ToArray();
+    }
     private MatterDto[] ReadMatters(string suffix, params (string Name, object? Value)[] parameters)
     {
         using var command = Command(MatterSelect + " " + suffix, null, [.. parameters, ("$today", Today)]);
@@ -91,16 +100,18 @@ public sealed partial class Store
                 if (earliest.ExecuteScalar() is string actionDate && string.CompareOrdinal(received, actionDate) > 0) throw new ApiException(400, "接收日期不能晚于已有办理记录。");
             }
             using (var command = Command(id is null ? """
-                INSERT INTO matters(id,title,source,received_date,content,point_id,location,deadline,handler,reference_number,contact,phone)
-                VALUES($id,$title,$source,$received,$content,$point,$location,$deadline,$handler,$number,$contact,$phone);
+                INSERT INTO matters(id,title,source,received_date,content,location,deadline,handler,reference_number,contact,phone)
+                VALUES($id,$title,$source,$received,$content,$location,$deadline,$handler,$number,$contact,$phone);
                 """ : """
-                UPDATE matters SET title=$title,source=$source,received_date=$received,content=$content,point_id=$point,location=$location,
+                UPDATE matters SET title=$title,source=$source,received_date=$received,content=$content,location=$location,
                 deadline=$deadline,handler=$handler,reference_number=$number,contact=$contact,phone=$phone WHERE id=$id;
                 """, tx, ("$id", actualId), ("$title", Text(request.Title, "事项标题", 200, true)), ("$source", request.Source),
-                ("$received", received), ("$content", Text(request.Content, "事项内容", 12000, true)), ("$point", pointId),
+                ("$received", received), ("$content", Text(request.Content, "事项内容", 12000, true)),
                 ("$location", Text(request.Location, "涉及地点", 1000)), ("$deadline", deadline), ("$handler", Text(request.Handler, "经办人", 200)),
                 ("$number", Text(request.ReferenceNumber, "交办编号", 200)), ("$contact", Text(request.Contact, "联系人", 100)), ("$phone", Text(request.Phone, "联系方式", 100))))
                 RequireChanged(command.ExecuteNonQuery(), "事项");
+            if (pointId is not null && pointId != existing?.PointId)
+                ReplaceLinkedRecords("point", actualId, [pointId, .. existing?.Points.Skip(1).Select(p => p.Id).Where(p => p != pointId) ?? Enumerable.Empty<string>()], tx);
             ReplaceTags("matter", actualId, request.TagIds, tx); tx.Commit(); return GetMatter(actualId);
         }
     }

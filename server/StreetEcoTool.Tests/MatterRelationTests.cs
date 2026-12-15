@@ -7,6 +7,27 @@ public sealed class MatterRelationTests
     private static string Day(int offset) => DateOnly.Parse(Store.Today).AddDays(offset).ToString("yyyy-MM-dd");
     private static MatterWriteRequest Request(string title = "油烟反映") => new(title, "public", Day(-3), "居民反映夜间油烟", Handler: "经办人", Deadline: Day(-1));
 
+    [Fact]
+    public void MultiplePointsAndInspectionsRoundTripWithoutReplacingUnrelatedMatters()
+    {
+        using var env = new V2Environment(); using var store = env.Open();
+        var p = env.CreatePoint(store);
+        var other = store.SavePoint(null, new("另一点位", p.CommunityId, p.TypeId, "另一地址", Frequency: "weekly"));
+        var first = store.SaveMatter(null, Request()); var second = store.SaveMatter(null, Request("另一事项"));
+        var record = store.CreateTypedInspection(new(p.Id, Store.Today, "检查员", "normal", MatterIds: [second.Id], Source: "matter"));
+        store.SetRelations("point", p.Id, new(MatterIds: [second.Id]));
+        store.SetRelations("matter", first.Id, new(PointIds: [p.Id, other.Id], InspectionIds: [record.Inspection.Id]));
+        Assert.Equal(2, store.GetMatter(first.Id).Points.Length);
+        Assert.Equal(2, store.GetPointDetail(p.Id).Matters!.Length);
+        Assert.Equal(2, store.GetInspection(record.Inspection.Id).Matters.Length);
+        Assert.Throws<ApiException>(() => store.SetRelations("matter", first.Id, new(PointIds: [], ActivityIds: ["missing"])));
+        Assert.Equal(2, store.GetMatter(first.Id).Points.Length);
+        store.SetRelations("matter", first.Id, new(InspectionIds: [], PointIds: [other.Id]));
+        Assert.Equal(second.Id, Assert.Single(store.GetPointDetail(p.Id).Matters!).Id);
+        Assert.Equal(second.Id, Assert.Single(store.GetInspection(record.Inspection.Id).Matters).Id);
+        Assert.Equal(first.Id, Assert.Single(store.ListMatters(new(PointId: other.Id)).Items).Id);
+    }
+
     [Theory]
     [InlineData("public")]
     [InlineData("hotline")]
