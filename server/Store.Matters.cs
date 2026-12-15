@@ -91,7 +91,16 @@ public sealed partial class Store
             var received = DateText(request.ReceivedDate, "接收日期");
             if (string.CompareOrdinal(received, Today) > 0) throw new ApiException(400, "接收日期不能晚于今天。");
             var deadline = OptionalDate(request.Deadline, "办理期限"); CheckDateRange(received, deadline);
-            var pointId = string.IsNullOrWhiteSpace(request.PointId) ? null : GetPoint(request.PointId).Id;
+            var pointIds = request.PointIds;
+            if (!string.IsNullOrWhiteSpace(request.PointId))
+            {
+                if (pointIds is not null) throw new ApiException(400, "pointId 和 pointIds 不能同时提交。");
+                if (existing?.PointId != request.PointId)
+                {
+                    if (existing is { Points.Length: > 1 }) throw new ApiException(400, "多点位事项请用 pointIds 指定完整列表。");
+                    pointIds = [request.PointId];
+                }
+            }
             var actualId = id ?? NewId();
             using var tx = _db.BeginTransaction();
             if (existing is not null)
@@ -110,8 +119,9 @@ public sealed partial class Store
                 ("$location", Text(request.Location, "涉及地点", 1000)), ("$deadline", deadline), ("$handler", Text(request.Handler, "经办人", 200)),
                 ("$number", Text(request.ReferenceNumber, "交办编号", 200)), ("$contact", Text(request.Contact, "联系人", 100)), ("$phone", Text(request.Phone, "联系方式", 100))))
                 RequireChanged(command.ExecuteNonQuery(), "事项");
-            if (pointId is not null && pointId != existing?.PointId)
-                ReplaceLinkedRecords("point", actualId, [pointId, .. existing?.Points.Skip(1).Select(p => p.Id).Where(p => p != pointId) ?? Enumerable.Empty<string>()], tx);
+            ReplaceLinkedRecords("point", actualId, pointIds, tx);
+            ReplaceLinkedRecords("inspection", actualId, request.InspectionIds, tx);
+            ReplaceLinkedRecords("activity", actualId, request.ActivityIds, tx);
             ReplaceTags("matter", actualId, request.TagIds, tx); tx.Commit(); return GetMatter(actualId);
         }
     }

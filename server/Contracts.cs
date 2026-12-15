@@ -106,7 +106,8 @@ public sealed record MatterLinksRequest(string[] MatterIds);
 public sealed record MatterLinkDto(string Id, string Title, string Status);
 public sealed record MatterWriteRequest(string Title, string Source, string ReceivedDate, string Content,
     string? PointId = null, string? Location = null, string? Deadline = null, string? Handler = null,
-    string? ReferenceNumber = null, string? Contact = null, string? Phone = null, string[]? TagIds = null);
+    string? ReferenceNumber = null, string? Contact = null, string? Phone = null, string[]? TagIds = null,
+    string[]? PointIds = null, string[]? InspectionIds = null, string[]? ActivityIds = null);
 public sealed record PointLinkDto(string Id, string Name);
 public sealed record MatterDto(string Id, string Title, string Source, string ReceivedDate, string Content,
     string? PointId, string PointName, string Location, string? Deadline, string Handler, string ReferenceNumber,

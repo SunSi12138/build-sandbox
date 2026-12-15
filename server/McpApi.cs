@@ -367,8 +367,8 @@ internal sealed class McpApi
         Edit("update_activity", "完整编辑活动或整治；先读取详情，按需修改照片与关联。", (id, body) => _store.SaveActivity(id, body), Json.ActivityWriteRequest, Json.ActivityDetailDto);
         Edit("reassign_activity_point", "更换活动的关联点位。", _store.ReassignActivityPoint, Json.PointReassignRequest, Json.ActivityDetailDto);
         Delete("delete_activity", "删除活动或整治及相关照片，需确认。", _store.DeleteActivity);
-        Create("create_matter", "登记事项，可关联一个点位及多个标签。", body => _store.SaveMatter(null, body), Json.MatterWriteRequest, Json.MatterDto);
-        Edit("update_matter", "完整编辑未办结事项；办结事项须先重新办理。", (id, body) => _store.SaveMatter(id, body), Json.MatterWriteRequest, Json.MatterDto);
+        Create("create_matter", "登记事项。tagIds、pointIds、inspectionIds、activityIds 可一次绑定，失败全部撤销。单点可用 pointId，不能与 pointIds 同传。", body => _store.SaveMatter(null, body), Json.MatterWriteRequest, Json.MatterDto);
+        Edit("update_matter", "完整编辑未办结事项，同时替换 tagIds、pointIds、inspectionIds、activityIds。省略列表保留，空数组清除。", (id, body) => _store.SaveMatter(id, body), Json.MatterWriteRequest, Json.MatterDto);
         Edit("record_matter_action", "添加事项办理记录、回复、办结或重新办理，遵守原业务状态校验。", _store.AddMatterAction, Json.MatterActionRequest, Json.MatterDetailDto);
         Delete("delete_matter", "删除没有关联排查、问题、活动的事项，需确认。", _store.DeleteMatter);
         foreach (var kind in new[] { "point", "inspection", "activity" }) Relations(kind);
