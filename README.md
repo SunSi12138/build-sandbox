@@ -1,21 +1,23 @@
 # CommunityGIS 社区管理
 
-本地社区 GIS 办公工具，源于 hbtool。源码为 .NET 10 Native AOT + SQLite、Nuxt + Nuxt UI，地图采用本地 OpenLayers，使用原 Map 的吉林一号缓存。
+在一台电脑上管理社区地图、场所档案、检查、问题整改和整治记录。手机可通过局域网使用同一套页面。程序包含 .NET 10 Native AOT 服务和 Nuxt 静态站点，电脑无需另装 .NET、Node.js 或 Office。
 
-**直接使用：** 打开桌面本项目的 `运行版`，双击 `启动社区管理.cmd`。运行环境无需安装 .NET、Node.js 或 Office。
+## 首次使用
 
-- [开始使用](docs/开始使用.txt)：场所、多用途、检查整改、手机访问、导出和备份。
-- [开发与交付](docs/开发与交付.txt)：构建、数据版本及验证范围。
-- [开发记录](docs/COMMUNITY-PLAN.md)：实现与检查记录。
+从 [Community GIS validation](https://github.com/SunSi12138/build-sandbox/actions/workflows/community-gis-verify.yml?query=branch%3Acommunity-gis) 最近一次全部通过的运行中，下载名称以 `CommunityGIS-` 开头、架构匹配的成品包。若下载后还有一层 ZIP，请继续解压。在新的可写目录运行。
 
-电脑负责运行，手机连接同一局域网使用同一套页面。地图引擎、图标、图片压缩组件全部本地化；断开互联网仍可使用，地图仅覆盖已缓存区域。
+- Windows x64 双击 `启动社区管理.cmd`。
+- Linux x64 或 ARM64 进入解压后的 `CommunityGIS` 目录，执行 `chmod +x CommunityGIS`，再执行 `./CommunityGIS --no-browser`。
+- 在本机打开 [工作首页](http://127.0.0.1:5180/)。可从首页“手机连接”或“设置 → 访问设置”切换监听地址。
+- 程序包不含地图缓存、服务商私有配置或业务数据。把离线地图包解压到同一上级目录，或在地图设置中导入缓存。断网时底图只显示已缓存区域。
 
-地图支持父子网格、连续绘制、多用途标签和独立颜色。用途字段可配置文本、数字、必填与顺序。图层统一自动缓存，“更新缓存”控制是否重新获取已有瓦片。
+当前版本面向新建数据库，使用独立的 CommunityGIS 标识和结构版本 8。请保留旧目录，不要把旧库或 hbtool 的数据文件放入新目录。
 
-地图服务配置放在 `map-providers.local.json`，不提交到源码库；本机可用 `scripts/import-map-provider-config.py` 从原 Map 导入，构建脚本会将配置放入运行版。
+## 常用功能
 
-正式数据首次启动时创建，演示/测试数据留在 work 目录。不要把测试目录当正式运行版。
+- 在地图框选或圈选场所，可安排检查、调整网格、导出台账。支持测距、测面、边界自查、用途与整改等专题图、带图例的 PNG 导出。
+- 场所档案按单元维护当前和历史使用记录，支持标签反查、附件和相近场所提示。
+- 登记检查时可查看上次结论，办理历史问题，按检查项登记一条或多条新问题。反馈和复核可对应现场原图或单独上传补充照片。
+- 报表可按父网格及其下级筛选，支持跨页选择、综合工作报告和 Word、Excel 导出。
 
-构建：PowerShell 执行 `./scripts/build-community.ps1`。源码在 server 和 web 目录。
-
-旧 hbtool 说明保存在 docs/HBTOOL-REFERENCE.md，仅供来源参考。
+详见[使用说明](docs/开始使用.txt)、[构建说明](docs/开发与交付.txt)和[历史开发记录](docs/COMMUNITY-PLAN.md)。

@@ -1,19 +1,21 @@
 CommunityGIS 开发与交付
 
 源码分支：community-gis。技术栈：.NET 10 Native AOT + SQLite；Nuxt 4 / Nuxt UI；OpenLayers 10。
-目标平台：Windows x64。前后端一起发布，运行时不需要安装 .NET 或 Node.js。
+目标平台为 Windows x64、Linux x64 和 Linux ARM64。前后端一起发布，运行时不需要安装 .NET 或 Node.js。
 
-构建
-.NET SDK 10.0.302、Windows C++ 构建工具、Node.js、pnpm。
-web：pnpm install --frozen-lockfile；pnpm typecheck；pnpm generate。
-后端：dotnet publish server/StreetEcoTool.csproj -c Release -r win-x64 -p:PublishAot=true -o release。
-scripts/build-community.ps1 可构建并装配“运行版”；更新前先关闭该运行目录中的程序。
-运行版包含 CommunityGIS.exe、wwwroot、地图缓存及本地地图配置。配置中的密钥不提交 Git。
+开发及构建
+使用仓库 global.json 指定的 .NET 10 SDK、Node.js 24、npm 和 Python 3。Windows Native AOT 还需要 Visual Studio C++ 工具，Linux 构建需要 clang 和 zlib 开发包。
+在 web 目录依次运行 npm ci、npm run typecheck、node --experimental-strip-types --test *.test.mjs tests/*.test.mjs、npm run generate。
+在项目根目录运行 dotnet test server/StreetEcoTool.Tests/StreetEcoTool.Tests.csproj -c Release 和 python scripts/test-community-package.py。
+Windows 上执行 ./scripts/build-community.ps1，在 release-stage 下创建独立目录，输出 release/CommunityGIS-win-x64.zip。参数 -SkipBuild 复用已生成的 exe 和 web/.output/public。
+其他平台用 dotnet publish server/StreetEcoTool.csproj -c Release -r linux-x64 -p:PublishAot=true -o publish，ARM64 改用 linux-arm64。在干净目录放入可执行文件、docs/开始使用.txt 和 wwwroot（来自 web/.output/public），运行 python scripts/package-community.py --app 目录 --output CommunityGIS.zip。
+首次运行默认监听 127.0.0.1 的 5180 端口。地图服务专用配置 map-providers.local.json 由部署者单独放置，构建不会复制。
+打包离线地图时执行 python scripts/package-community.py --tiles tiles --output CommunityGIS-maps.zip。卫星图放在 tiles/satellite，标注放在 tiles/labels，XYZ 文件按 z/x/y.ext 组织。原 jlyh 目录仅在打包时映射到 satellite，保留原始缓存。PMTiles 和 PBTiles 按原相对路径收录，需在图层设置中指定。
+在一次性空目录启动服务并指定 --port 5199 --no-browser，在 web 下执行 npx playwright install --with-deps chromium 和 node community-smoke.mjs。脚本会写入测试资料，只能用于空库。
 
 当前数据契约
-数据库仅接受 schema 6，并检查最终结构。新库在一个事务内创建完整结构及默认分类。
-没有旧版本升级、启动补字段、修订旧模板或重写用户默认值的分支。
-其他数据版本会拒绝打开或恢复，不会转换或删除原数据；需要使用新目录启动。
+数据库仅接受 CommunityGIS 结构版本 8，应用标识为 CGIS。新库在一个事务内创建表、索引、默认分类和关联清理规则。旧库及其他程序备份会被拒绝，保留原目录。没有数据迁移步骤。
+场所附件保存在数据库内，单文件上限 10 MB。完整备份还包含照片，离线底图需单独保留。恢复时数据库单文件上限 2 GiB，压缩包上限 4 GiB，解压后总量上限 16 GiB。
 Excel / CSV 网格导入、备份恢复、历史记录快照属于当前业务功能，保留。
 坐标统一保存 WGS84；文件导入中的来源坐标换算保留。
 
@@ -27,7 +29,7 @@ web/usability-review.mjs 使用构建产物、内存测试资料及本地图块�
 类型检查有现有 vue-router/volar 插件解析警告，退出码为 0；静态构建成功。
 
 本机开发
-web 的 pnpm dev 代理 localhost:5180。Nuxt 使用 hash 路由，例如 /#/map。
+web 的 npm run dev 代理 localhost:5180。Nuxt 使用 hash 路由，例如 /#/map。
 服务端开发数据独立于运行版；浏览器检查不要使用真实业务库作测试资料。
 手机和电脑使用同一页面与数据；局域网访问需在首页“手机连接”中开启。
 
