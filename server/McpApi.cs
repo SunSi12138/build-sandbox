@@ -66,8 +66,7 @@ internal sealed class McpApi
 
     public void Map(WebApplication app)
     {
-        // Protect the MCP endpoint independently of the browser API's LAN settings.
-        // Reject DNS rebinding, forwarded browser origins, and non-loopback callers.
+        // Use the active Kestrel listener. LAN calls require an explicit token.
         app.Use(async (HttpContext context, RequestDelegate next) =>
         {
             if (!context.Request.Path.StartsWithSegments("/mcp")) { await next(context); return; }
@@ -77,10 +76,10 @@ internal sealed class McpApi
             if (config.Mode == "off") { context.Response.StatusCode = 404; return; }
             var host = context.Request.Host.Host;
             var remote = context.Connection.RemoteIpAddress;
-            if (remote is null || !IsLoopback(remote) ||
-                !(string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
-                  IPAddress.TryParse(host.Trim('[', ']'), out var address) && IsLoopback(address)) ||
-                context.Request.Headers.ContainsKey("Origin"))
+            var local = context.Connection.LocalIpAddress;
+            if (remote is null || local is null || context.Request.Headers.ContainsKey("Origin") ||
+                !MatchesListener(host, local) ||
+                ((!IsLoopback(remote) || !IsLoopback(local)) && config.TokenHash is null))
             { context.Response.StatusCode = 403; return; }
             if (config.TokenHash is not null)
             {
@@ -102,6 +101,13 @@ internal sealed class McpApi
             await next(context);
         });
         app.MapMcp("/mcp");
+    }
+
+    private static bool MatchesListener(string host, IPAddress local)
+    {
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return IsLoopback(local);
+        if (!IPAddress.TryParse(host.Trim('[', ']'), out var requested)) return false;
+        return requested.MapToIPv6().Equals(local.MapToIPv6());
     }
 
     private static bool IsLoopback(IPAddress address) =>

@@ -19,7 +19,7 @@ const tabs = [
   { value: 'dictionaries', label: '社区与分类' },
   { value: 'tags', label: '标签管理' },
   { value: 'maps', label: '地图管理' },
-  { value: 'mcp', label: 'MCP 设置' },
+  { value: 'mcp', label: '访问设置' },
   { value: 'backup', label: '备份与恢复' }
 ]
 const active = ref<string | number>(tabs.some(t => t.value === route.query.tab) ? String(route.query.tab) : 'basic')

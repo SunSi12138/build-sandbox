@@ -3,7 +3,7 @@ import { errorMessage } from '~/utils/format'
 
 type Mode = 'off' | 'read' | 'write'
 type TokenAction = 'keep' | 'generate' | 'clear'
-interface McpSettings { mode: Mode; hasToken: boolean; canConfigure: boolean; available: boolean; url: string }
+interface McpSettings { mode: Mode; hasToken: boolean; canConfigure: boolean; urls: string[] }
 interface McpSaved { settings: McpSettings; token: string | null }
 const toast = useToast()
 const current = ref<McpSettings | null>(null)
@@ -16,6 +16,9 @@ const modes = [
 ]
 const disabled = computed(() => loading.value || saving.value || !current.value?.canConfigure)
 const changed = computed(() => mode.value !== current.value?.mode || tokenAction.value !== 'keep')
+function applied(addresses: string[]) {
+  if (current.value) current.value.urls = addresses.map(address => address.replace('://localhost:', '://127.0.0.1:') + '/mcp')
+}
 async function load() {
   loading.value = true; error.value = ''
   try {
@@ -54,18 +57,25 @@ onMounted(load)
 <template>
   <PageState :loading="loading" :error="!current ? error : ''" @retry="load">
     <template v-if="current">
-      <section class="panel" data-testid="mcp-settings">
+      <section class="panel">
+        <div class="panel-head"><h2 class="section-title">访问 IP</h2><SystemListen @applied="applied" /></div>
+        <p class="panel-body text-sm text-muted">网页和 MCP 共用监听地址。此处的更改也会应用到工作首页。</p>
+      </section>
+      <section class="panel mt-3" data-testid="mcp-settings">
         <div class="panel-head"><h2 class="section-title">MCP 设置</h2><StatusBadge :tone="current.mode === 'off' ? 'neutral' : 'success'">{{ current.mode === 'off' ? '已关闭' : current.mode === 'read' ? '只读' : '读写' }}</StatusBadge></div>
         <div class="panel-body space-y-4">
           <p v-if="!current.canConfigure" class="text-sm text-muted">请在运行程序的电脑上修改 MCP 设置。</p>
           <UFormField label="访问权限">
             <USelect v-model="mode" :items="modes" :disabled="disabled" class="w-full sm:max-w-md" aria-label="MCP 访问权限" data-testid="mcp-mode" />
           </UFormField>
-          <UFormField label="连接地址">
-            <div class="flex items-center gap-2"><UInput :model-value="current.url" readonly class="min-w-0 flex-1" /><UButton label="复制" color="neutral" variant="outline" @click="copy(current.url)" /></div>
-            <p v-if="!current.available" class="mt-1 text-xs text-warning">请在首页访问设置中启用本机监听。</p>
-            <p v-else class="mt-1 text-xs text-muted">仅本机 Streamable HTTP 连接</p>
-          </UFormField>
+          <div>
+            <h3 class="text-sm font-medium">连接地址</h3>
+            <div v-for="url in current.urls" :key="url" class="flex items-center gap-2">
+              <code class="min-w-0 flex-1 break-all text-sm">{{ url }}</code>
+              <UButton label="复制" color="neutral" variant="outline" @click="copy(url)" />
+            </div>
+            <p class="mt-1 text-xs text-muted">局域网连接必须使用访问令牌。仅在可信网络内开放，HTTP 不加密传输。</p>
+          </div>
           <UFormField label="访问令牌">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-sm text-muted">{{ tokenAction === 'generate' ? '保存后生成新令牌' : tokenAction === 'clear' ? '保存后清除令牌' : current.hasToken ? '已设置' : '未设置' }}</span>

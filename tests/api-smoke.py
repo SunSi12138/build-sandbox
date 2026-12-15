@@ -1190,6 +1190,7 @@ class ApiSmoke:
         existing["mcpSmokeUnknown"] = {"keep": True}
         settings_path.write_text(json.dumps(existing), encoding="utf-8")
         config = self.json("GET", "/api/system/mcp")
+        require(config["urls"] == [address.replace("://localhost:", "://127.0.0.1:") + "/mcp" for address in self.json("GET", "/api/system")["addresses"]], "MCP URLs diverged from active listeners")
         require(config["mode"] == "off" and config["canConfigure"] and config["available"], "Fresh MCP must be disabled")
         rpc("tools/list", expected=404)
         self.json("PUT", "/api/system/mcp", {"mode": "invalid"}, expected=400)

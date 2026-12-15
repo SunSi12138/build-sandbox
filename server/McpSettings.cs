@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 namespace StreetEcoTool;
 
 internal sealed record McpConfiguration(string Mode = "off", string? TokenHash = null);
-internal sealed record McpSettingsDto(string Mode, bool HasToken, bool CanConfigure, bool Available, string Url);
+internal sealed record McpSettingsDto(string Mode, bool HasToken, bool CanConfigure, bool Available, string Url, string[] Urls);
 internal sealed record McpSettingsRequest(string Mode, string TokenAction = "keep");
 internal sealed record McpSettingsSaved(McpSettingsDto Settings, string? Token = null);
 
@@ -75,10 +75,14 @@ internal sealed class McpSettingsService
         return true;
     }
 
-    private McpSettingsDto Describe(McpConfiguration config, bool canConfigure) =>
-        new(config.Mode, config.TokenHash is not null, canConfigure,
-            _listening.Current.Any(address => address is "127.0.0.1" or "0.0.0.0"),
-            $"http://127.0.0.1:{_listening.Port}/mcp");
+    private McpSettingsDto Describe(McpConfiguration config, bool canConfigure)
+    {
+        var addresses = _listening.GetInfo(null).Addresses
+            .Select(url => url.Replace("://localhost:", "://127.0.0.1:", StringComparison.Ordinal) + "/mcp")
+            .ToArray();
+        return new(config.Mode, config.TokenHash is not null, canConfigure,
+            addresses.Length > 0, addresses.FirstOrDefault() ?? "", addresses);
+    }
 
     private McpSettingsSaved Save(McpSettingsRequest request)
     {

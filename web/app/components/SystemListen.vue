@@ -3,6 +3,7 @@ import type { ListenUpdateResponse, SystemInfoResponse } from '~/types/api'
 import { errorMessage } from '~/utils/format'
 import qrcode from 'qrcode-generator'
 const toast = useToast()
+const emit = defineEmits<{ applied: [addresses: string[]] }>()
 const info = ref<SystemInfoResponse | null>(null), open = ref(false), selected = ref<string[]>([])
 const loading = ref(false), applying = ref(false), error = ref(''), showOther = ref(false), warningOpen = ref(false)
 const newAddresses = ref<string[]>([])
@@ -85,7 +86,7 @@ async function apply() {
         const current = await $fetch<SystemInfoResponse>('/api/system', { retry: 0, timeout: 800 })
         if (current.lastError) { info.value = current; error.value = current.lastError; return }
         if (!current.switching && current.listen.slice().sort().join(',') === response.listen.slice().sort().join(',')) {
-          info.value = current; selected.value = [...current.listen]; newAddresses.value = []; toast.add({ title: '已应用', color: 'success', duration: 2000 }); return
+          info.value = current; emit('applied', current.addresses); selected.value = [...current.listen]; newAddresses.value = []; toast.add({ title: '已应用', color: 'success', duration: 2000 }); return
         }
       } catch { /* Rebinding briefly interrupts the current HTTP listener. */ }
     }
