@@ -360,7 +360,7 @@ useHead({title:'社区地图'})
     <MapSpatialPanel v-if="spatialOpen" ref="spatialPanel" class="spatial-panel floating"
       :places="matches" :active="spatialTool" :result="spatialResult"
       @start="startSpatial" @undo="canvas?.undoTool()" @finish="finishSpatial" @reset="resetSpatial"
-      @close="closeSpatial" @locate="item=>canvas?.focus(item.shape)" />
+      @close="closeSpatial" @refresh="load" @locate="item=>canvas?.focus(item.shape)" />
     <UAlert v-if="error" :description="error" color="error" class="map-error" closable @update:open="value=>{if(!value)error=''}" />
     <div v-if="pending" class="map-save floating">
       <strong>{{ editingTarget ? `修改${editingTarget.kind==='grid'?'网格边界':'场所位置'} · ${editingTarget.name}` : pending.type==='Point'?'已标记位置':`已画 ${pending.type==='MultiPolygon'?pending.areas?.length:1} 个区域` }}</strong>
