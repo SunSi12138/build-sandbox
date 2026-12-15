@@ -155,6 +155,8 @@ export async function verifyFreshArchitecture({ browser, origin, api, test, boot
     await test('N07 detail relations and list query survive tab navigation', async () => {
       await go('/matters?q=tab-memory&status=processing')
       const tab = label => page.locator('.mobile-tabs').getByRole('link', { name: label, exact: true })
+      await expect(page.getByRole('searchbox', { name: '搜索事项' })).toHaveValue('tab-memory')
+      await expect(tab('事项')).toHaveAttribute('href', /tab-memory/)
       await tab('点位').click()
       await page.waitForURL(url => url.hash.startsWith('#/points'))
       await tab('事项').click()
@@ -191,7 +193,7 @@ export async function verifyFreshArchitecture({ browser, origin, api, test, boot
       await go('/inspections/new?pointId=' + point.id)
       const row = page.getByTestId('previous-issues').locator('article').filter({ hasText: '跟进历史问题回归' })
       await row.getByRole('button', { name: '仍未处理' }).click()
-      const memo = page.locator('#inspection-form textarea').last()
+      const memo = page.locator('#inspection-form').getByLabel('备注', { exact: true })
       await expect(memo).toHaveValue(/跟进历史问题回归/)
       for (const [button, status] of [['记录反馈', 'feedback'], ['复核问题', 'closed']]) {
         await row.getByRole('button', { name: button }).click()
